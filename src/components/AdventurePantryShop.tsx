@@ -195,7 +195,7 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
           Refresh (${rerollPrice})
         </button>
         <button className={styles.doneBtn} onClick={handleDone} disabled={voteState.resolved}>
-          Done {voteState.doneVoters.length > 0 ? `(${voteState.doneVoters.length})` : ''}
+          Done {voteState.doneVoters.length > 0 ? `(${voteState.doneVoters.length}/${doneQuorumFor(rosterSize)})` : ''}
         </button>
       </div>
 

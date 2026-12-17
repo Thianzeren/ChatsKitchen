@@ -213,7 +213,7 @@ export default function AdventureRecipePick({ offers, currentRecipes, shiftNumbe
         </button>
         {allowSkip && (
           <button className={styles.backBtn} onClick={() => { if (!voteState.resolved) onSkip() }} disabled={voteState.resolved}>
-            Skip (add none)
+            Skip (add none){voteState.doneVoters.length > 0 ? ` (${voteState.doneVoters.length}/${doneQuorumFor(rosterSize)})` : ''}
           </button>
         )}
       </div>

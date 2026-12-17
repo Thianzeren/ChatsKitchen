@@ -487,7 +487,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       // (Health Inspector boss, Power Trip event). Fall back to the full menu if that empties it.
       const offline = state.disabledStations ?? []
       const cookable = offline.length > 0
-        ? menuKeys.filter(k => !RECIPES[k]?.steps.some(step => offline.includes(step.station)))
+        ? menuKeys.filter(k => Boolean(RECIPES[k]) && !RECIPES[k].steps.some(step => offline.includes(step.station)))
         : menuKeys
       const dishKeys = cookable.length > 0 ? cookable : menuKeys
       const dish = dishKeys[Math.floor(Math.random() * dishKeys.length)]

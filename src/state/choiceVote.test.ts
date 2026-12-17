@@ -43,6 +43,19 @@ describe('applyDoneBallot', () => {
     expect(s.pendingResolution?.reason).toBe('done_command')
   })
 
+  it('does not close early while an option has at least as many votes', () => {
+    // 3 option votes vs 2 !done with quorum 2 → keeps going; a 4th !done out-polls and closes.
+    let s = applyOptionBallot(fresh(), 'x', 0)
+    s = applyOptionBallot(s, 'y', 0)
+    s = applyOptionBallot(s, 'z', 0)
+    s = applyDoneBallot(s, 'a', 2)
+    s = applyDoneBallot(s, 'b', 2)
+    s = applyDoneBallot(s, 'c', 2)
+    expect(s.resolved).toBe(false) // 3 vs 3 → tie goes to the option
+    s = applyDoneBallot(s, 'd', 2)
+    expect(s.resolved).toBe(true)
+  })
+
   it('replaces the user\'s option vote, and is idempotent per user', () => {
     let s = applyOptionBallot(fresh(), 'a', 1)
     s = applyDoneBallot(s, 'a', 5)

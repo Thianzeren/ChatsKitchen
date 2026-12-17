@@ -102,6 +102,12 @@ describe('COOK', () => {
     expect(s.preparedItemSources).toEqual(['carol'])
   })
 
+  it('uses the on-menu recipe\'s step duration for shared (action, target) pairs', () => {
+    // toast bread: mushroom_soup authors 6000ms, kaya_toast 5000ms.
+    const s = gameReducer(base({ enabledRecipes: ['kaya_toast'] }), { type: 'COOK', user: 'alice', action: 'toast', target: 'bread', now: NOW })
+    expect(s.stations.oven.slots[0].cookDuration).toBe(5000)
+  })
+
   it('a failed command only costs a short throttle, not the full cooldown', () => {
     // Missing prerequisite → error; a retry within 500ms is throttled (no error spam)…
     let s = gameReducer(base(), { type: 'COOK', user: 'alice', action: 'fry', target: 'potato', now: NOW })

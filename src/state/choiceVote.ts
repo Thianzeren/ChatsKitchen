@@ -69,7 +69,9 @@ export function timerResolution(st: VoteState): { winnerIdx: number; reason: Vot
   return { winnerIdx, reason: 'timer' }
 }
 
-// A !done ballot replaces the user's option vote; reaching the quorum resolves the vote early.
+// A !done ballot replaces the user's option vote. It resolves the vote early only once it reaches
+// the quorum AND strictly out-polls the leading option (so a minority !done can't override more
+// option votes, and ties still go to the option — same rule as timerResolution).
 export function applyDoneBallot(prev: VoteState, user: string, quorum: number): VoteState {
   if (prev.resolved || prev.doneVoters.includes(user)) return prev
   const tallies = [...prev.tallies]
@@ -79,7 +81,8 @@ export function applyDoneBallot(prev: VoteState, user: string, quorum: number): 
   delete voters[user]
   const doneVoters = [...prev.doneVoters, user]
   const next: VoteState = { ...prev, tallies, voters, doneVoters }
-  if (doneVoters.length < Math.max(1, quorum)) return next
+  const leading = tallies[pluralityWinner(tallies)] ?? 0
+  if (doneVoters.length < Math.max(1, quorum) || doneVoters.length <= leading) return next
   return {
     ...next,
     resolved: true,
