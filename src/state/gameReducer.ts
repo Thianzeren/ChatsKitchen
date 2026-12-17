@@ -305,9 +305,6 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         if (cooker) cookerBonuses[cooker] = (cookerBonuses[cooker] ?? 0) + 2
       }
 
-      const newOrders = state.orders.map((o, i) =>
-        i === orderIdx ? { ...o, served: true, outcome: 'served' as const, completedAt: Date.now(), servedBy: user } : o
-      )
       const timeBonus = Math.max(0, Math.round(recipe.reward * SERVE_TIME_BONUS_FRACTION * (order.patienceLeft / order.patienceMax)))
       const baseReward = recipe.reward + timeBonus
       const bossMoneyMul = state.bossMoneyMultiplier ?? 1
@@ -328,6 +325,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
       const tip = (state.flatTipPerOrder ?? 0) + trig.flatBonus
       const reward = Math.round(baseReward * multiplier) + tip
+      const newOrders = state.orders.map((o, i) =>
+        i === orderIdx
+          ? { ...o, served: true, outcome: 'served' as const, completedAt: Date.now(), servedBy: user, earnedReward: reward }
+          : o
+      )
 
       let withStats = addStat(state, user, 'served', 1)
       withStats = addStat(withStats, user, 'moneyEarned', reward)
@@ -366,7 +368,10 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       // Cooldown check
       const cookCooldownMs = 1500 * (state.cooldownMultiplier ?? 1)
       if (state.userCooldowns[user] && now - state.userCooldowns[user] < cookCooldownMs) return state
-      const withCooldown = { ...state, userCooldowns: { ...state.userCooldowns, [user]: now } }
+      // The cooldown is only stamped once the command succeeds (see stampCooldown below), so a typo or a
+      // missing prerequisite doesn't silently swallow the player's next valid command.
+      const withCooldown = state
+      const stampCooldown = (s: GameState): GameState => ({ ...s, userCooldowns: { ...s.userCooldowns, [user]: now } })
 
       // Per-user busy check (belt-and-suspenders: also scan station slots in case activeUsers is stale)
       if (isUserBusy(withCooldown, user)) {
@@ -389,13 +394,17 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         return addMsg(withCooldown, 'KITCHEN', `The ${STATION_DEFS[stationId].name} is offline! Help restore power!`, 'error')
       }
 
-let matchedStep = null
-      for (const recipe of Object.values(RECIPES)) {
-        for (const step of recipe.steps) {
-          if (step.action === cookAction && step.target === target) { matchedStep = step; break }
+      // Prefer the step from a dish on the current menu, so shared (action, target) pairs use the
+      // enabled recipe's authored duration rather than whichever recipe happens to come first.
+      const menuRecipes = state.enabledRecipes.map(k => RECIPES[k]).filter(Boolean)
+      const findStep = (recipes: typeof menuRecipes) => {
+        for (const recipe of recipes) {
+          const step = recipe.steps.find(st => st.action === cookAction && st.target === target)
+          if (step) return step
         }
-        if (matchedStep) break
+        return null
       }
+      const matchedStep = findStep(menuRecipes) ?? findStep(Object.values(RECIPES))
       if (!matchedStep) return addMsg(withCooldown, 'KITCHEN', `Can't ${cookAction} ${(target || '').replace(/_/g, ' ')} there!`, 'error')
 
       // ── Chopping-station garnish modifier ──
@@ -415,7 +424,10 @@ let matchedStep = null
         }
         const newItems = [...teamItems]
         newItems.splice(idx, 1)
+        const newSources = [...teamPrepSources(afterRequire, user)]
+        newSources.splice(idx, 1)
         afterRequire = setTeamPrepItems(afterRequire, user, newItems)
+        afterRequire = setTeamPrepSources(afterRequire, user, newSources)
       }
 
       const speed = state.cookingSpeed
@@ -430,6 +442,8 @@ let matchedStep = null
         heatPerCook: (10 + Math.floor(Math.random() * 11)) * (state.heatPerCookMultiplier ?? 1),  // 10–20 × multiplier
         state: 'cooking',
       }
+
+      afterRequire = stampCooldown(afterRequire)
 
       if (effectiveDuration === 0) {
         const withStat = addStat(afterRequire, user, 'cooked', 1)
@@ -463,7 +477,14 @@ let matchedStep = null
       const activeOrders = state.orders.filter(o => !o.served).length
       if (activeOrders >= maxOrders) return state
 
-      const dishKeys = state.enabledRecipes.length > 0 ? state.enabledRecipes : Object.keys(RECIPES)
+      const menuKeys = state.enabledRecipes.length > 0 ? state.enabledRecipes : Object.keys(RECIPES)
+      // Don't spawn tickets nobody can cook: skip dishes that need a station that's currently offline
+      // (Health Inspector boss, Power Trip event). Fall back to the full menu if that empties it.
+      const offline = state.disabledStations ?? []
+      const cookable = offline.length > 0
+        ? menuKeys.filter(k => !RECIPES[k]?.steps.some(step => offline.includes(step.station)))
+        : menuKeys
+      const dishKeys = cookable.length > 0 ? cookable : menuKeys
       const dish = dishKeys[Math.floor(Math.random() * dishKeys.length)]
       const recipe = RECIPES[dish]
 
@@ -723,7 +744,16 @@ let matchedStep = null
     case 'OVERHEAT_STATION': {
       const station = state.stations[action.stationId]
       if (!station) return state
-      return { ...state, stations: { ...state.stations, [action.stationId]: { ...station, slots: [], heat: 100, overheated: true, extinguishVotes: [] } } }
+      // Free any players who were cooking here, or they'd stay "already busy!" for the rest of the round.
+      const activeUsers = { ...state.activeUsers }
+      for (const slot of station.slots) {
+        if (activeUsers[slot.user] === action.stationId) delete activeUsers[slot.user]
+      }
+      return {
+        ...state,
+        activeUsers,
+        stations: { ...state.stations, [action.stationId]: { ...station, slots: [], heat: 100, overheated: true, extinguishVotes: [] } },
+      }
     }
 
     case 'REMOVE_PREPARED_ITEMS': {

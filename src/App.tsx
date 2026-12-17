@@ -576,8 +576,8 @@ export default function App() {
         twitchChannel={twitchChannel}
         twitchStatus={twitchChat.status}
         twitchError={twitchChat.error}
-        onTwitchConnect={(ch) => setTwitchChannel(ch)}
-        onTwitchDisconnect={() => setTwitchChannel(null)}
+        onTwitchConnect={handleTwitchChannelChange}
+        onTwitchDisconnect={() => handleTwitchChannelChange(null)}
         roomCode={room.code}
         roomPlayers={roomPlayers}
       />

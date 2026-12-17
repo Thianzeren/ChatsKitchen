@@ -51,11 +51,30 @@ describe('pickBossForShift', () => {
   })
 })
 
+describe('pickBossForShift — Health Inspector fallback', () => {
+  it('re-rolls to another boss when no station can be closed safely (one-dish menu)', () => {
+    for (let i = 0; i < 300; i++) {
+      const pick = pickBossForShift(`s${i}`, 4, ['burger'])
+      expect(pick.id).not.toBe('health_inspector')
+      expect(pick.disabledStationId).toBeUndefined()
+    }
+  })
+})
+
 describe('pickHealthInspectorStation', () => {
   it('returns a real cook station used by the menu, never a heat-exempt one', () => {
-    const station = pickHealthInspectorStation(['burger'], mulberry32(1))
-    expect(['grill', 'oven', 'cutting_board']).toContain(station) // burger touches these…
-    expect(station).not.toBe('cutting_board')                     // …but chopping is exempt
+    const station = pickHealthInspectorStation(['burger', 'fries'], mulberry32(1))
+    expect(['grill', 'oven', 'fryer']).toContain(station) // cook stations these dishes touch…
+    expect(station).not.toBe('cutting_board')              // …but chopping is exempt
+  })
+
+  it('never closes a station that leaves no dish on the menu cookable', () => {
+    // A one-dish menu: closing any of its cook stations would make every order unservable.
+    expect(pickHealthInspectorStation(['burger'], mulberry32(1))).toBeNull()
+    // burger (grill+oven) + grilled_cheese (grill only): grill kills both, so only oven qualifies.
+    for (let seed = 0; seed < 20; seed++) {
+      expect(pickHealthInspectorStation(['burger', 'bulgogi'], mulberry32(seed))).toBe('oven')
+    }
   })
 
   it('returns null when the menu only uses heat-exempt stations', () => {

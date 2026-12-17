@@ -82,6 +82,32 @@ describe('COOK', () => {
     const ok = gameReducer(ready, { type: 'COOK', user: 'alice', action: 'fry', target: 'potato', now: NOW })
     expect(ok.stations.fryer.slots).toHaveLength(1)
     expect(ok.preparedItems).not.toContain('chopped_potato') // prereq consumed
+    expect(ok.preparedItemSources).toEqual([])                 // …and its source with it (pitfall #14)
+  })
+
+  it('keeps cooker credit aligned across a chained step (chop → fry → serve)', () => {
+    // bob chopped the potato, alice fries it, carol chops lettuce; serving fries must credit alice.
+    let s = base({ preparedItems: ['chopped_potato'], preparedItemSources: ['bob'], orders: [order({ dish: 'fries' })] })
+    s = gameReducer(s, { type: 'COOK', user: 'alice', action: 'fry', target: 'potato', now: NOW })
+    s = gameReducer(s, { type: 'TICK', now: NOW + 20_000, delta: 20_000 })
+    s = gameReducer(s, { type: 'COOK', user: 'carol', action: 'chop', target: 'lettuce', now: NOW + 20_000 })
+    s = gameReducer(s, { type: 'TICK', now: NOW + 40_000, delta: 20_000 })
+    expect(s.preparedItemSources).toHaveLength(s.preparedItems.length)
+    const bobBefore = s.playerStats.bob?.bonusPoints ?? 0
+    const aliceBefore = s.playerStats.alice?.bonusPoints ?? 0
+    s = gameReducer(s, { type: 'SERVE', user: 'dave', orderId: 1 })
+    expect(s.playerStats.alice.bonusPoints - aliceBefore).toBe(2)
+    expect((s.playerStats.bob?.bonusPoints ?? 0) - bobBefore).toBe(0)
+    expect(s.preparedItems).toEqual(['chopped_lettuce'])
+    expect(s.preparedItemSources).toEqual(['carol'])
+  })
+
+  it('does not spend the cooldown on a command that fails', () => {
+    // Missing prerequisite → error, but the very next valid command at the same instant still works.
+    let s = gameReducer(base(), { type: 'COOK', user: 'alice', action: 'fry', target: 'potato', now: NOW })
+    expect(s.stations.fryer.slots).toHaveLength(0)
+    s = gameReducer(s, { type: 'COOK', user: 'alice', action: 'chop', target: 'lettuce', now: NOW })
+    expect(s.stations.cutting_board.slots).toHaveLength(1)
   })
 
   it('refuses to cook on an overheated station', () => {
@@ -292,5 +318,47 @@ describe('COOL', () => {
     )
     const out = gameReducer(s, { type: 'COOL', user: 'a', stationId: 'grill' })
     expect(out.stations.grill.heat).toBe(80) // unchanged — user was busy
+  })
+})
+
+// ── Council-review regressions ─────────────────────────────────────────────
+
+describe('OVERHEAT_STATION', () => {
+  it('frees players who were cooking at the station', () => {
+    const s = withSlot(base(), 'grill', slot({ user: 'alice', target: 'patty', produces: 'grilled_patty' }))
+    const out = gameReducer(s, { type: 'OVERHEAT_STATION', stationId: 'grill' })
+    expect(out.stations.grill.overheated).toBe(true)
+    expect(out.activeUsers.alice).toBeUndefined()
+  })
+})
+
+describe('SPAWN_ORDER with offline stations', () => {
+  it('only spawns dishes that can still be cooked', () => {
+    // burger needs the grill; fries does not.
+    let s = base({ enabledRecipes: ['burger', 'fries'], disabledStations: ['grill'], orders: [] })
+    for (let i = 0; i < 30; i++) {
+      s = gameReducer({ ...s, orders: [] }, { type: 'SPAWN_ORDER', now: NOW + i })
+      expect(s.orders[0].dish).toBe('fries')
+    }
+  })
+
+  it('falls back to the full menu if every dish is blocked', () => {
+    const s = gameReducer(base({ enabledRecipes: ['burger'], disabledStations: ['grill'], orders: [] }), { type: 'SPAWN_ORDER', now: NOW })
+    expect(s.orders[0].dish).toBe('burger')
+  })
+})
+
+describe('SERVE payout on the ticket', () => {
+  it('records the credited reward (incl. multipliers) on the served order', () => {
+    const s = base({
+      preparedItems: [...RECIPES.burger.plate],
+      preparedItemSources: RECIPES.burger.plate.map(() => ''),
+      orders: [order()],
+      bossMoneyMultiplier: 2,
+    })
+    const out = gameReducer(s, { type: 'SERVE', user: 'alice', orderId: 1 })
+    const served = out.orders.find(o => o.id === 1)!
+    expect(served.earnedReward).toBe(out.money - s.money)
+    expect(served.earnedReward).toBeGreaterThan(RECIPES.burger.reward * 1.4)
   })
 })

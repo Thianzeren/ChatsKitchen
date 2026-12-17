@@ -25,7 +25,14 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
   const menuTagCounts = useMemo(() => getMenuTagCounts(run.currentRecipes), [run.currentRecipes])
 
   const { state: voteState, registerVote, reset: resetVote, forceResolve, togglePause } = useChoiceVote(
-    { numOptions: Math.max(1, offers.length), durationMs: VOTE_DURATION_MS, allowDoneCommand: true },
+    {
+      numOptions: Math.max(1, offers.length),
+      durationMs: VOTE_DURATION_MS,
+      allowDoneCommand: true,
+      // Half the crew must type !done to close the shop early; one viewer can't end it for everyone.
+      doneQuorum: Math.ceil(Math.max(1, run.participantCount) / 2),
+      isOptionAllowed: (idx) => !!offers[idx] && run.currentRunMoney >= offers[idx].price,
+    },
     (res) => {
       if (res.reason === 'done_command') {
         onClose()

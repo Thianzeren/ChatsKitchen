@@ -119,8 +119,12 @@ export function pickHealthInspectorStation(enabledRecipes: string[], rng: () => 
     if (!r) continue
     for (const step of r.steps) stationIds.add(step.station)
   }
-  // Exclude chopping-board family (heat-exempt) so the boss always disables a real cook station.
-  const candidates = [...stationIds].filter(id => !HEAT_EXEMPT_STATIONS.has(id) && STATION_DEFS[id])
+  // Exclude chopping-board family (heat-exempt) so the boss always disables a real cook station,
+  // and only close a station that leaves at least one dish on the menu still cookable — otherwise
+  // every order in the shift would be unservable and the run would be lost by construction.
+  const leavesPlayableDish = (stationId: string) =>
+    enabledRecipes.some(key => RECIPES[key] && !RECIPES[key].steps.some(step => step.station === stationId))
+  const candidates = [...stationIds].filter(id => !HEAT_EXEMPT_STATIONS.has(id) && STATION_DEFS[id] && leavesPlayableDish(id))
   if (candidates.length === 0) return null
   return candidates[Math.floor(rng() * candidates.length)]
 }
@@ -136,8 +140,11 @@ export function pickBossForShift(runSeed: string, shift: number, enabledRecipes:
   const rng = mulberry32(hashStringToSeed(`${runSeed}::boss::${shift}`))
   const pool = getBossPool()
   const id = pool[Math.floor(rng() * pool.length)]
-  const disabledStationId = id === 'health_inspector'
-    ? (pickHealthInspectorStation(enabledRecipes, rng) ?? undefined)
-    : undefined
-  return { id, disabledStationId }
+  if (id !== 'health_inspector') return { id }
+  const disabledStationId = pickHealthInspectorStation(enabledRecipes, rng)
+  if (disabledStationId) return { id, disabledStationId }
+  // No station can close without leaving the menu uncookable (e.g. a one-dish menu):
+  // re-roll among the other bosses rather than run a toothless (or unwinnable) inspection.
+  const fallbackPool = pool.filter(b => b !== 'health_inspector')
+  return { id: fallbackPool[Math.floor(rng() * fallbackPool.length)] }
 }

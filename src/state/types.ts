@@ -67,6 +67,7 @@ export interface Order {
   outcome?: 'served' | 'lost'
   completedAt?: number
   servedBy?: string
+  earnedReward?: number  // what SERVE actually credited (incl. garnish/boss/event multipliers + tips)
 }
 
 export interface ChatMessage {

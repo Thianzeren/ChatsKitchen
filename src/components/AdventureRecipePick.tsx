@@ -30,7 +30,13 @@ export default function AdventureRecipePick({ offers, currentRecipes, shiftNumbe
   const menuTagCounts = useMemo(() => getMenuTagCounts(currentRecipes), [currentRecipes])
 
   const { state: voteState, registerVote, forceResolve, togglePause } = useChoiceVote(
-    { numOptions: offers.length, durationMs: VOTE_DURATION_MS, allowDoneCommand: allowSkip },
+    {
+      numOptions: offers.length,
+      durationMs: VOTE_DURATION_MS,
+      allowDoneCommand: allowSkip,
+      // Half the crew must !skip to skip early; otherwise !skip competes with the dishes at the timer.
+      doneQuorum: Math.ceil(Math.max(1, rosterSize) / 2),
+    },
     (res) => {
       getAudioManager().playSfx('serve-success')
       if (res.reason === 'done_command') { onSkip(); return }

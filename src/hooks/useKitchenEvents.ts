@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { GameState, KitchenEvent, EventType } from '../state/types'
 import { GameAction } from '../state/gameReducer'
+import { getEnabledStations } from '../data/recipes'
 import { getAudioManager } from '../audio/AudioManager'
 import {
   EVENT_DEFS, EVENT_SPAWN_MIN_MS, EVENT_SPAWN_MAX_MS,
@@ -80,8 +81,10 @@ export function useKitchenEvents(
 
     const enabled = enabledEventsRef.current
     const alreadyDisabled = new Set(s.disabledStations ?? [])
+    // Only stations the current menu actually uses — knocking out an unused station is a no-op event.
+    const menuStations = new Set(getEnabledStations(s.enabledRecipes))
     const eligibleStations = Object.values(s.stations).filter(
-      st => !st.overheated && !alreadyDisabled.has(st.id)
+      st => menuStations.has(st.id) && !st.overheated && !alreadyDisabled.has(st.id)
     )
 
     const isAllowed = (type: EventType) =>
@@ -239,8 +242,10 @@ export function useKitchenEvents(
     if (event.type === 'dance') {
       dispatch({ type: 'EXTEND_ORDER_PATIENCE', ms: DANCE_PATIENCE_BONUS_MS })
     }
-    if (event.type === 'complete_dish' && event.payload.missingIngredient) {
-      const missingKey = event.payload.missingIngredient.toLowerCase().replace(/ /g, '_')
+    if (event.type === 'complete_dish' && event.payload.missingIngredientKey) {
+      // Use the raw produces key (e.g. 'chopped_lettuce'), not the display noun ('lettuce'),
+      // or the reward is an item no recipe can plate.
+      const missingKey = event.payload.missingIngredientKey
       const produces = getProducesValues(s.enabledRecipes)
       dispatch({ type: 'ADD_PREPARED_ITEMS', items: [missingKey, pickRandom(produces)], message: `🍽️ Recipe complete! Ingredients added to prep tray!` })
     }
