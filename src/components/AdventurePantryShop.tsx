@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { AdventureRun, ShopOffer } from '../state/types'
 import { useChoiceVote } from '../hooks/useChoiceVote'
+import { doneQuorumFor } from '../state/choiceVote'
 import { GARNISHES } from '../data/adventureGarnishes'
 import { getMenuTagCounts, TAG_ORDER } from '../data/recipeProfile'
 import ArchetypeChip from './ArchetypeChip'
@@ -18,9 +19,11 @@ interface Props {
   voteRef: { current: ((user: string, text: string) => boolean) | null }
   snapshotRef?: { current: VoteSnapshot | null }
   rerollPrice: number
+  rosterSize: number                          // live crew size (drives the !done quorum)
+  isCrewMember?: (user: string) => boolean    // only the crew's !done ballots count
 }
 
-export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose, voteRef, snapshotRef, rerollPrice }: Props) {
+export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose, voteRef, snapshotRef, rerollPrice, rosterSize, isCrewMember }: Props) {
   const offers = useMemo(() => run.pendingShopOffers ?? [], [run.pendingShopOffers])
   const menuTagCounts = useMemo(() => getMenuTagCounts(run.currentRecipes), [run.currentRecipes])
 
@@ -29,8 +32,9 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
       numOptions: Math.max(1, offers.length),
       durationMs: VOTE_DURATION_MS,
       allowDoneCommand: true,
-      // Half the crew must type !done to close the shop early; one viewer can't end it for everyone.
-      doneQuorum: Math.ceil(Math.max(1, run.participantCount) / 2),
+      // A majority of the current crew must type !done to close the shop early; one viewer can't end it.
+      doneQuorum: doneQuorumFor(rosterSize),
+      canVoteDone: isCrewMember,
       isOptionAllowed: (idx) => !!offers[idx] && run.currentRunMoney >= offers[idx].price,
     },
     (res) => {

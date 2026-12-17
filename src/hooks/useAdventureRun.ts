@@ -9,7 +9,7 @@ import {
   applyAllGarnishes, generateShopOffers, addOwnedGarnish,
 } from '../data/adventureGarnishes'
 import { generateRecipeOffers } from '../data/adventureRecipeDraft'
-import { applyBossDebuff, pickBossForShift } from '../data/adventureBosses'
+import { applyBossDebuff, pickBossForShift, ensurePlayableBoss } from '../data/adventureBosses'
 import { countRoster } from '../state/participants'
 import { storage } from '../state/storage'
 
@@ -417,10 +417,15 @@ export function useAdventureRun(
   // before resuming. The lobby's "RESUME · SHIFT N" button then proceeds to the
   // briefing via resumeAdventureRun.
   const hydrateAdventureRun = useCallback((saved: SavedAdventureRun) => {
-    setAdventureRun(saved.run)
+    // Older saves may hold a Health Inspector closure that leaves no dish cookable — re-roll it.
+    const run: AdventureRun = {
+      ...saved.run,
+      currentBoss: ensurePlayableBoss(saved.run.currentBoss, saved.run.runSeed, saved.run.currentShift, saved.run.currentRecipes),
+    }
+    setAdventureRun(run)
     setIsNewBestAdventureRun(false)
-    dispatch(buildShiftReset(saved.run, saved.run.currentBoss))
-    setActiveEventOptions(pickEventOptions(saved.run.currentShift, saved.run.currentBoss?.id))
+    dispatch(buildShiftReset(run, run.currentBoss))
+    setActiveEventOptions(pickEventOptions(run.currentShift, run.currentBoss?.id))
     activeGameOptionsRef.current = null
     setScreen('adventurelobby')
   }, [dispatch, setScreen, setActiveEventOptions, activeGameOptionsRef])

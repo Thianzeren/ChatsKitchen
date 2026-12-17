@@ -1,0 +1,78 @@
+import { describe, it, expect } from 'vitest'
+import {
+  VoteState, applyDoneBallot, applyOptionBallot, timerResolution, doneQuorumFor, parseVoteCommand,
+} from './choiceVote'
+
+function fresh(numOptions = 3): VoteState {
+  return {
+    tallies: new Array(numOptions).fill(0), voters: {}, doneVoters: [],
+    timeLeftMs: 60_000, resolved: false, paused: false, pendingResolution: null,
+  }
+}
+
+describe('doneQuorumFor', () => {
+  it('is a strict majority of the crew (min 1)', () => {
+    expect(doneQuorumFor(0)).toBe(1)
+    expect(doneQuorumFor(1)).toBe(1)
+    expect(doneQuorumFor(2)).toBe(2)
+    expect(doneQuorumFor(3)).toBe(2)
+    expect(doneQuorumFor(10)).toBe(6)
+  })
+})
+
+describe('parseVoteCommand', () => {
+  it('parses options and done aliases only when allowed', () => {
+    expect(parseVoteCommand('!2', 3, false)).toEqual({ idx: 1 })
+    expect(parseVoteCommand('!4', 3, false)).toBeNull()
+    expect(parseVoteCommand('!skip', 3, false)).toBeNull()
+    expect(parseVoteCommand(' !SKIP ', 3, true)).toEqual({ done: true })
+  })
+})
+
+describe('applyDoneBallot', () => {
+  it('a single !done below quorum does not close the vote', () => {
+    const s = applyDoneBallot(fresh(), 'viewer', 3)
+    expect(s.resolved).toBe(false)
+    expect(s.doneVoters).toEqual(['viewer'])
+  })
+
+  it('closes early once the quorum is reached', () => {
+    let s = applyDoneBallot(fresh(), 'a', 2)
+    s = applyDoneBallot(s, 'b', 2)
+    expect(s.resolved).toBe(true)
+    expect(s.pendingResolution?.reason).toBe('done_command')
+  })
+
+  it('replaces the user\'s option vote, and is idempotent per user', () => {
+    let s = applyOptionBallot(fresh(), 'a', 1)
+    s = applyDoneBallot(s, 'a', 5)
+    expect(s.tallies).toEqual([0, 0, 0])
+    expect(s.voters.a).toBeUndefined()
+    expect(applyDoneBallot(s, 'a', 5)).toBe(s)
+  })
+})
+
+describe('applyOptionBallot', () => {
+  it('moves a vote between options and withdraws a !done ballot', () => {
+    let s = applyDoneBallot(fresh(), 'a', 5)
+    s = applyOptionBallot(s, 'a', 0)
+    s = applyOptionBallot(s, 'a', 2)
+    expect(s.tallies).toEqual([0, 0, 1])
+    expect(s.doneVoters).toEqual([])
+  })
+})
+
+describe('timerResolution', () => {
+  it('picks the plurality option when it ties or beats !done', () => {
+    let s = applyOptionBallot(fresh(), 'a', 1)
+    s = applyDoneBallot(s, 'b', 5)
+    expect(timerResolution(s)).toEqual({ winnerIdx: 1, reason: 'timer' })
+  })
+
+  it('resolves as done only when !done strictly beats every option', () => {
+    let s = applyOptionBallot(fresh(), 'a', 1)
+    s = applyDoneBallot(s, 'b', 5)
+    s = applyDoneBallot(s, 'c', 5)
+    expect(timerResolution(s).reason).toBe('done_command')
+  })
+})

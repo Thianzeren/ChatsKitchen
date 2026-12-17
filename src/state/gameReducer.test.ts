@@ -102,11 +102,15 @@ describe('COOK', () => {
     expect(s.preparedItemSources).toEqual(['carol'])
   })
 
-  it('does not spend the cooldown on a command that fails', () => {
-    // Missing prerequisite → error, but the very next valid command at the same instant still works.
+  it('a failed command only costs a short throttle, not the full cooldown', () => {
+    // Missing prerequisite → error; a retry within 500ms is throttled (no error spam)…
     let s = gameReducer(base(), { type: 'COOK', user: 'alice', action: 'fry', target: 'potato', now: NOW })
     expect(s.stations.fryer.slots).toHaveLength(0)
-    s = gameReducer(s, { type: 'COOK', user: 'alice', action: 'chop', target: 'lettuce', now: NOW })
+    const msgs = s.chatMessages.length
+    s = gameReducer(s, { type: 'COOK', user: 'alice', action: 'fry', target: 'potato', now: NOW + 100 })
+    expect(s.chatMessages.length).toBe(msgs)
+    // …but a valid command 500ms later works, well inside the normal 1500ms cooldown.
+    s = gameReducer(s, { type: 'COOK', user: 'alice', action: 'chop', target: 'lettuce', now: NOW + 500 })
     expect(s.stations.cutting_board.slots).toHaveLength(1)
   })
 
@@ -360,5 +364,31 @@ describe('SERVE payout on the ticket', () => {
     const served = out.orders.find(o => o.id === 1)!
     expect(served.earnedReward).toBe(out.money - s.money)
     expect(served.earnedReward).toBeGreaterThan(RECIPES.burger.reward * 1.4)
+  })
+})
+
+describe('kitchen-event prep items in PvP', () => {
+  const pvp = () => createInitialState(120_000, 1, 1, 1, [], { alice: 'red', bob: 'blue' })
+
+  it('ADD_PREPARED_ITEMS rewards both team pools (serving reads team pools)', () => {
+    const s = gameReducer(pvp(), { type: 'ADD_PREPARED_ITEMS', items: ['chopped_lettuce'] })
+    expect(s.redPreparedItems).toEqual(['chopped_lettuce'])
+    expect(s.bluePreparedItems).toEqual(['chopped_lettuce'])
+    expect(s.redPreparedItemSources).toEqual([''])
+    expect(s.bluePreparedItemSources).toEqual([''])
+    expect(s.preparedItems).toEqual([])
+  })
+
+  it('REMOVE_PREPARED_ITEMS steals from each team pool, keeping sources aligned', () => {
+    const s0 = {
+      ...pvp(),
+      redPreparedItems: ['a', 'b'], redPreparedItemSources: ['alice', 'alice'],
+      bluePreparedItems: ['c'], bluePreparedItemSources: ['bob'],
+    }
+    const s = gameReducer(s0, { type: 'REMOVE_PREPARED_ITEMS', count: 1 })
+    expect(s.redPreparedItems).toHaveLength(1)
+    expect(s.redPreparedItemSources).toHaveLength(1)
+    expect(s.bluePreparedItems).toEqual([])
+    expect(s.bluePreparedItemSources).toEqual([])
   })
 })

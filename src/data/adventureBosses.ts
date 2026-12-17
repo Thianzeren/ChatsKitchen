@@ -110,6 +110,21 @@ export function applyBossDebuff(bossId: string | undefined, disabledStationId?: 
   }
 }
 
+// True if closing `stationId` still leaves at least one dish on the menu that can be cooked.
+export function closureLeavesCookableDish(enabledRecipes: string[], stationId: string): boolean {
+  return enabledRecipes.some(key => RECIPES[key] && !RECIPES[key].steps.some(step => step.station === stationId))
+}
+
+// Re-validate a stored boss (e.g. from a save made before Health Inspector closures were
+// guarded): if its closure would leave nothing cookable, re-roll the shift's boss.
+export function ensurePlayableBoss<B extends { id: string; disabledStationId?: string }>(
+  boss: B | undefined, runSeed: string, shift: number, enabledRecipes: string[],
+): B | { id: string; disabledStationId?: string } | undefined {
+  if (!boss || boss.id !== 'health_inspector' || !boss.disabledStationId) return boss
+  if (closureLeavesCookableDish(enabledRecipes, boss.disabledStationId)) return boss
+  return pickBossForShift(runSeed, shift, enabledRecipes)
+}
+
 // Pick a random non-chopping station from the enabled recipes' required stations.
 // Returns null if the enabled recipes don't actually use any cook stations.
 export function pickHealthInspectorStation(enabledRecipes: string[], rng: () => number): string | null {
@@ -122,9 +137,8 @@ export function pickHealthInspectorStation(enabledRecipes: string[], rng: () => 
   // Exclude chopping-board family (heat-exempt) so the boss always disables a real cook station,
   // and only close a station that leaves at least one dish on the menu still cookable — otherwise
   // every order in the shift would be unservable and the run would be lost by construction.
-  const leavesPlayableDish = (stationId: string) =>
-    enabledRecipes.some(key => RECIPES[key] && !RECIPES[key].steps.some(step => step.station === stationId))
-  const candidates = [...stationIds].filter(id => !HEAT_EXEMPT_STATIONS.has(id) && STATION_DEFS[id] && leavesPlayableDish(id))
+  const candidates = [...stationIds].filter(id =>
+    !HEAT_EXEMPT_STATIONS.has(id) && STATION_DEFS[id] && closureLeavesCookableDish(enabledRecipes, id))
   if (candidates.length === 0) return null
   return candidates[Math.floor(rng() * candidates.length)]
 }

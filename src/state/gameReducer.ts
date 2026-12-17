@@ -368,9 +368,14 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       // Cooldown check
       const cookCooldownMs = 1500 * (state.cooldownMultiplier ?? 1)
       if (state.userCooldowns[user] && now - state.userCooldowns[user] < cookCooldownMs) return state
-      // The cooldown is only stamped once the command succeeds (see stampCooldown below), so a typo or a
-      // missing prerequisite doesn't silently swallow the player's next valid command.
-      const withCooldown = state
+      // A failed command (typo, missing prerequisite, busy…) only earns a short 500ms throttle — enough
+      // to stop error-spam flooding the chat log, without silently swallowing the player's next valid
+      // command for the full cooldown. The full cooldown is stamped on success (stampCooldown below).
+      const FAILED_COMMAND_THROTTLE_MS = 500
+      const withCooldown: GameState = {
+        ...state,
+        userCooldowns: { ...state.userCooldowns, [user]: now - cookCooldownMs + FAILED_COMMAND_THROTTLE_MS },
+      }
       const stampCooldown = (s: GameState): GameState => ({ ...s, userCooldowns: { ...s.userCooldowns, [user]: now } })
 
       // Per-user busy check (belt-and-suspenders: also scan station slots in case activeUsers is stale)
@@ -757,17 +762,34 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     }
 
     case 'REMOVE_PREPARED_ITEMS': {
-      const count = Math.min(action.count, state.preparedItems.length)
-      if (count === 0) return state
-      const items = [...state.preparedItems]
-      const sources = [...state.preparedItemSources]
-      for (let i = 0; i < count; i++) {
-        const idx = Math.floor(Math.random() * items.length)
-        items.splice(idx, 1)
-        sources.splice(idx, 1)
+      // Steal `count` random items from a pool, keeping its sources aligned (pitfall #14).
+      const steal = (pool: string[], src: string[]) => {
+        const items = [...pool]
+        const sources = [...src]
+        const n = Math.min(action.count, items.length)
+        for (let i = 0; i < n; i++) {
+          const idx = Math.floor(Math.random() * items.length)
+          items.splice(idx, 1)
+          sources.splice(idx, 1)
+        }
+        return { items, sources, n }
       }
-      const msg = action.message ?? `🐀 Rats stole ${count} prepared ingredient(s)!`
-      return addMsg({ ...state, preparedItems: items, preparedItemSources: sources }, 'KITCHEN', msg, 'error')
+      if (state.redPreparedItems && state.bluePreparedItems) {
+        // PvP: serving reads the team pools, so the event hits each team's pool.
+        const red = steal(state.redPreparedItems, state.redPreparedItemSources ?? [])
+        const blue = steal(state.bluePreparedItems, state.bluePreparedItemSources ?? [])
+        if (red.n + blue.n === 0) return state
+        const msg = action.message ?? `🐀 Rats stole ${red.n + blue.n} prepared ingredient(s)!`
+        return addMsg({
+          ...state,
+          redPreparedItems: red.items, redPreparedItemSources: red.sources,
+          bluePreparedItems: blue.items, bluePreparedItemSources: blue.sources,
+        }, 'KITCHEN', msg, 'error')
+      }
+      const shared = steal(state.preparedItems, state.preparedItemSources)
+      if (shared.n === 0) return state
+      const msg = action.message ?? `🐀 Rats stole ${shared.n} prepared ingredient(s)!`
+      return addMsg({ ...state, preparedItems: shared.items, preparedItemSources: shared.sources }, 'KITCHEN', msg, 'error')
     }
 
     case 'SET_COOKING_SPEED_MODIFIER':
@@ -790,11 +812,25 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
     case 'ADD_PREPARED_ITEMS': {
       const msg = action.message ?? `🧩 Mystery solved! ${action.items.length} ingredients added to the tray!`
+      const blanks = action.items.map(() => '')
+      if (state.redPreparedItems && state.bluePreparedItems) {
+        // PvP: serving reads the team pools, so both teams get the (shared) event reward.
+        return addMsg(
+          {
+            ...state,
+            redPreparedItems: [...state.redPreparedItems, ...action.items],
+            redPreparedItemSources: [...(state.redPreparedItemSources ?? []), ...blanks],
+            bluePreparedItems: [...state.bluePreparedItems, ...action.items],
+            bluePreparedItemSources: [...(state.bluePreparedItemSources ?? []), ...blanks],
+          },
+          'KITCHEN', msg, 'success'
+        )
+      }
       return addMsg(
         {
           ...state,
           preparedItems: [...state.preparedItems, ...action.items],
-          preparedItemSources: [...state.preparedItemSources, ...action.items.map(() => '')],
+          preparedItemSources: [...state.preparedItemSources, ...blanks],
         },
         'KITCHEN', msg, 'success'
       )

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, Fragment } from 'react'
 import { useChoiceVote } from '../hooks/useChoiceVote'
+import { doneQuorumFor } from '../state/choiceVote'
 import { RECIPES } from '../data/recipes'
 import { getRecipeProfile, orderedTags, getMenuTagCounts, TAG_ORDER } from '../data/recipeProfile'
 import ArchetypeChip from './ArchetypeChip'
@@ -16,6 +17,7 @@ interface Props {
   currentRecipes: string[]         // the menu drafted so far (empty on the opening pick)
   shiftNumber: number
   rosterSize: number
+  isCrewMember?: (user: string) => boolean  // only the crew's !skip ballots count
   allowSkip: boolean               // false for the opening draft (must pick a first dish)
   onConfirm: (offerIdx: number) => void
   onSkip: () => void
@@ -23,7 +25,7 @@ interface Props {
   snapshotRef?: { current: VoteSnapshot | null }
 }
 
-export default function AdventureRecipePick({ offers, currentRecipes, shiftNumber, rosterSize, allowSkip, onConfirm, onSkip, voteRef, snapshotRef }: Props) {
+export default function AdventureRecipePick({ offers, currentRecipes, shiftNumber, rosterSize, isCrewMember, allowSkip, onConfirm, onSkip, voteRef, snapshotRef }: Props) {
   const [carouselStart, setCarouselStart] = useState(0)
   // Archetype make-up of the menu drafted so far — helps chat decide what to add.
   // Empty on the opening pick (no menu yet), so the banner is hidden then.
@@ -34,8 +36,9 @@ export default function AdventureRecipePick({ offers, currentRecipes, shiftNumbe
       numOptions: offers.length,
       durationMs: VOTE_DURATION_MS,
       allowDoneCommand: allowSkip,
-      // Half the crew must !skip to skip early; otherwise !skip competes with the dishes at the timer.
-      doneQuorum: Math.ceil(Math.max(1, rosterSize) / 2),
+      // A majority of the crew must !skip to skip early; otherwise !skip competes with the dishes at the timer.
+      doneQuorum: doneQuorumFor(rosterSize),
+      canVoteDone: isCrewMember,
     },
     (res) => {
       getAudioManager().playSfx('serve-success')
