@@ -16,7 +16,7 @@ interface Props {
   onPurchase: (offerIdx: number) => void
   onReroll: () => boolean
   onClose: () => void
-  voteRef: { current: ((user: string, text: string) => boolean) | null }
+  voteRef: { current: ((user: string, text: string, isLocalHost?: boolean) => boolean) | null }
   snapshotRef?: { current: VoteSnapshot | null }
   rerollPrice: number
   voterCrewSize: number                        // crew eligible to !done/!skip (excludes the host)

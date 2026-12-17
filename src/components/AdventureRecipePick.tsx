@@ -22,7 +22,7 @@ interface Props {
   allowSkip: boolean               // false for the opening draft (must pick a first dish)
   onConfirm: (offerIdx: number) => void
   onSkip: () => void
-  voteRef: { current: ((user: string, text: string) => boolean) | null }
+  voteRef: { current: ((user: string, text: string, isLocalHost?: boolean) => boolean) | null }
   snapshotRef?: { current: VoteSnapshot | null }
 }
 

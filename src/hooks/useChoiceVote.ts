@@ -61,12 +61,18 @@ export function useChoiceVote(
     markResolved(winner, 'force')
   }, [markResolved])
 
-  const registerVote = useCallback((user: string, text: string): boolean => {
+  const registerVote = useCallback((user: string, text: string, isLocalHost = false): boolean => {
     if (stateRef.current.resolved) return false
     const parsed = parseVoteCommand(text, cfgRef.current.numOptions, cfgRef.current.allowDoneCommand ?? false)
     if (!parsed) return false
 
     if ('done' in parsed) {
+      // The local host's !done / !skip (identified by input source, not name) is an override,
+      // same as clicking the on-screen Skip / Done button.
+      if (isLocalHost) {
+        markResolved(pluralityWinner(stateRef.current.tallies), 'done_command')
+        return true
+      }
       // Consume but ignore !done from non-crew (e.g. a spectator in Twitch chat).
       if (cfgRef.current.canVoteDone && !cfgRef.current.canVoteDone(user)) return true
       const quorum = cfgRef.current.doneQuorum ?? 1
@@ -80,7 +86,7 @@ export function useChoiceVote(
     const optQuorum = cfgRef.current.allowDoneCommand ? (cfgRef.current.doneQuorum ?? 1) : undefined
     setState(prev => applyOptionBallot(prev, user, parsed.idx, optQuorum, cfgRef.current.canVoteDone))
     return true
-  }, [])
+  }, [markResolved])
 
   const reset = useCallback(() => {
     setState(makeInitial())
