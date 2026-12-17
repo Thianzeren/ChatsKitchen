@@ -77,7 +77,8 @@ export function useChoiceVote(
     // Consume (so it isn't parsed as a game command) but ignore ballots for unavailable options.
     if (cfgRef.current.isOptionAllowed && !cfgRef.current.isOptionAllowed(parsed.idx)) return true
 
-    setState(prev => applyOptionBallot(prev, user, parsed.idx))
+    const optQuorum = cfgRef.current.allowDoneCommand ? (cfgRef.current.doneQuorum ?? 1) : undefined
+    setState(prev => applyOptionBallot(prev, user, parsed.idx, optQuorum, cfgRef.current.canVoteDone))
     return true
   }, [])
 

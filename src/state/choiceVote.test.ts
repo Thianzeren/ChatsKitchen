@@ -118,3 +118,22 @@ describe('bestAllowedWinner', () => {
     expect(bestAllowedWinner([4, 0, 0], i => i !== 0)).toBe(-1)
   })
 })
+
+describe('early close re-checked on option switches', () => {
+  it('closes when an option voter switches and !done now leads outright', () => {
+    let s = applyOptionBallot(fresh(), 'x', 0, 2)
+    s = applyOptionBallot(s, 'y', 0, 2)
+    s = applyDoneBallot(s, 'a', 2)
+    s = applyDoneBallot(s, 'b', 2)
+    expect(s.resolved).toBe(false)      // 2 vs 2 → tie goes to the option
+    s = applyOptionBallot(s, 'y', 1, 2) // now 1–1 vs done 2
+    expect(s.resolved).toBe(true)
+    expect(s.pendingResolution?.reason).toBe('done_command')
+  })
+
+  it('never closes from option ballots when !done is disabled (no quorum)', () => {
+    let s = applyOptionBallot(fresh(), 'x', 0)
+    s = applyOptionBallot(s, 'x', 1)
+    expect(s.resolved).toBe(false)
+  })
+})

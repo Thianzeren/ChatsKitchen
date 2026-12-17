@@ -95,20 +95,29 @@ export function applyDoneBallot(prev: VoteState, user: string, quorum: number, i
   if (prevChoice !== undefined && prevChoice >= 0 && prevChoice < tallies.length) tallies[prevChoice]--
   delete voters[user]
   const doneVoters = [...prev.doneVoters, user]
-  const next: VoteState = { ...prev, tallies, voters, doneVoters }
-  const leading = tallies[pluralityWinner(tallies)] ?? 0
-  const done = countDone(doneVoters, isEligible)
+  return maybeCloseEarly({ ...prev, tallies, voters, doneVoters }, quorum, isEligible)
+}
+
+// Early close: !done has reached the quorum AND strictly out-polls the leading option.
+// Checked after every ballot, so an option voter switching away can also tip it.
+function maybeCloseEarly(next: VoteState, quorum: number | undefined, isEligible?: (user: string) => boolean): VoteState {
+  if (quorum === undefined) return next
+  const leading = next.tallies[pluralityWinner(next.tallies)] ?? 0
+  const done = countDone(next.doneVoters, isEligible)
   if (done < Math.max(1, quorum) || done <= leading) return next
   return {
     ...next,
     resolved: true,
     timeLeftMs: 0,
-    pendingResolution: { winnerIdx: pluralityWinner(tallies), reason: 'done_command' },
+    pendingResolution: { winnerIdx: pluralityWinner(next.tallies), reason: 'done_command' },
   }
 }
 
 // An option ballot replaces the user's previous option vote and withdraws any !done ballot.
-export function applyOptionBallot(prev: VoteState, user: string, idx: number): VoteState {
+// Pass `quorum` (when !done is enabled) so a switch that leaves !done out-polling closes early.
+export function applyOptionBallot(
+  prev: VoteState, user: string, idx: number, quorum?: number, isEligible?: (user: string) => boolean,
+): VoteState {
   if (prev.resolved || idx < 0 || idx >= prev.tallies.length) return prev
   const prevChoice = prev.voters[user]
   if (prevChoice === idx) return prev
@@ -116,5 +125,5 @@ export function applyOptionBallot(prev: VoteState, user: string, idx: number): V
   if (prevChoice !== undefined && prevChoice >= 0 && prevChoice < tallies.length) tallies[prevChoice]--
   tallies[idx]++
   const doneVoters = prev.doneVoters.filter(u => u !== user)
-  return { ...prev, tallies, doneVoters, voters: { ...prev.voters, [user]: idx } }
+  return maybeCloseEarly({ ...prev, tallies, doneVoters, voters: { ...prev.voters, [user]: idx } }, quorum, isEligible)
 }
