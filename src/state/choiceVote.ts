@@ -109,7 +109,7 @@ export function applyDoneBallot(prev: VoteState, user: string, quorum: number, i
 
 // An option ballot replaces the user's previous option vote and withdraws any !done ballot.
 export function applyOptionBallot(prev: VoteState, user: string, idx: number): VoteState {
-  if (prev.resolved) return prev
+  if (prev.resolved || idx < 0 || idx >= prev.tallies.length) return prev
   const prevChoice = prev.voters[user]
   if (prevChoice === idx) return prev
   const tallies = [...prev.tallies]

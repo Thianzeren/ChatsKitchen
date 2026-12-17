@@ -120,8 +120,9 @@ export function closureLeavesCookableDish(enabledRecipes: string[], stationId: s
 export function ensurePlayableBoss<B extends { id: string; disabledStationId?: string }>(
   boss: B | undefined, runSeed: string, shift: number, enabledRecipes: string[],
 ): B | { id: string; disabledStationId?: string } | undefined {
-  if (!boss || boss.id !== 'health_inspector' || !boss.disabledStationId) return boss
-  if (closureLeavesCookableDish(enabledRecipes, boss.disabledStationId)) return boss
+  if (!boss || boss.id !== 'health_inspector') return boss
+  // A closure-less inspector (old saves) is toothless — re-roll it like pickBossForShift would.
+  if (boss.disabledStationId && closureLeavesCookableDish(enabledRecipes, boss.disabledStationId)) return boss
   return pickBossForShift(runSeed, shift, enabledRecipes)
 }
 

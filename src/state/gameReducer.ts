@@ -367,7 +367,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
       // Cooldown check
       const cookCooldownMs = 1500 * (state.cooldownMultiplier ?? 1)
-      if (state.userCooldowns[user] && now - state.userCooldowns[user] < cookCooldownMs) return state
+      if (state.userCooldowns[user] !== undefined && now - state.userCooldowns[user] < cookCooldownMs) return state
       // A failed command (typo, missing prerequisite, busy…) only earns a short 500ms throttle — enough
       // to stop error-spam flooding the chat log, without silently swallowing the player's next valid
       // command for the full cooldown. The full cooldown is stamped on success (stampCooldown below).
