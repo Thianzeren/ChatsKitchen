@@ -352,9 +352,14 @@ describe('SPAWN_ORDER with offline stations', () => {
     }
   })
 
-  it('falls back to the full menu if every dish is blocked', () => {
+  it('holds off spawning while every dish is blocked (no uncookable tickets)', () => {
     const s = gameReducer(base({ enabledRecipes: ['burger'], disabledStations: ['grill'], orders: [] }), { type: 'SPAWN_ORDER', now: NOW })
-    expect(s.orders[0].dish).toBe('burger')
+    expect(s.orders).toHaveLength(0)
+  })
+
+  it('ignores unknown recipe keys when filtering', () => {
+    const s = gameReducer(base({ enabledRecipes: ['not_a_dish', 'burger'], disabledStations: ['grill'], orders: [] }), { type: 'SPAWN_ORDER', now: NOW })
+    expect(s.orders).toHaveLength(0)
   })
 })
 

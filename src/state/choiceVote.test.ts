@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   VoteState, applyDoneBallot, applyOptionBallot, timerResolution, doneQuorumFor, parseVoteCommand,
+  bestAllowedWinner,
 } from './choiceVote'
 
 function fresh(numOptions = 3): VoteState {
@@ -87,5 +88,33 @@ describe('timerResolution', () => {
     s = applyDoneBallot(s, 'b', 5)
     s = applyDoneBallot(s, 'c', 5)
     expect(timerResolution(s).reason).toBe('done_command')
+  })
+})
+
+describe('eligibility of !done ballots (departed crew)', () => {
+  it('a departed crew member\'s !done no longer counts toward early close', () => {
+    let crew = new Set(['a', 'b', 'c'])
+    const isCrew = (u: string) => crew.has(u)
+    let s = applyDoneBallot(fresh(), 'a', 2, isCrew)
+    crew = new Set(['b', 'c'])          // a leaves; quorum for 2 is still 2
+    s = applyDoneBallot(s, 'b', 2, isCrew)
+    expect(s.resolved).toBe(false)
+  })
+
+  it('timer resolution ignores departed !done ballots', () => {
+    let s = applyOptionBallot(fresh(), 'x', 0)
+    s = applyDoneBallot(s, 'a', 9)
+    s = applyDoneBallot(s, 'b', 9)
+    expect(timerResolution(s).reason).toBe('done_command')
+    expect(timerResolution(s, u => u === 'a').reason).toBe('timer')
+  })
+})
+
+describe('bestAllowedWinner', () => {
+  it('skips an unaffordable leader for the most-voted affordable option', () => {
+    expect(bestAllowedWinner([5, 3, 1], i => i !== 0)).toBe(1)
+  })
+  it('returns -1 when no allowed option has a vote', () => {
+    expect(bestAllowedWinner([4, 0, 0], i => i !== 0)).toBe(-1)
   })
 })

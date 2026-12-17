@@ -70,7 +70,7 @@ export function useChoiceVote(
       // Consume but ignore !done from non-crew (e.g. a spectator in Twitch chat).
       if (cfgRef.current.canVoteDone && !cfgRef.current.canVoteDone(user)) return true
       const quorum = cfgRef.current.doneQuorum ?? 1
-      setState(prev => applyDoneBallot(prev, user, quorum))
+      setState(prev => applyDoneBallot(prev, user, quorum, cfgRef.current.canVoteDone))
       return true
     }
 
@@ -96,7 +96,7 @@ export function useChoiceVote(
     if (state.resolved) return
     if (state.paused) return
     if (timerExpired) {
-      const { winnerIdx, reason } = timerResolution(stateRef.current)
+      const { winnerIdx, reason } = timerResolution(stateRef.current, cfgRef.current.canVoteDone)
       markResolved(winnerIdx, reason)
       return
     }

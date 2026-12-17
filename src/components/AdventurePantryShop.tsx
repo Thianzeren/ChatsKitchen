@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { AdventureRun, ShopOffer } from '../state/types'
 import { useChoiceVote } from '../hooks/useChoiceVote'
-import { doneQuorumFor } from '../state/choiceVote'
+import { doneQuorumFor, bestAllowedWinner } from '../state/choiceVote'
 import { GARNISHES } from '../data/adventureGarnishes'
 import { getMenuTagCounts, TAG_ORDER } from '../data/recipeProfile'
 import ArchetypeChip from './ArchetypeChip'
@@ -44,13 +44,15 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
       }
       // For 'force' (single-player click), always buy the explicitly chosen offer.
       // For 'timer', buy the plurality winner only if at least one chat vote was cast.
-      const totalVotes = res.finalState.tallies.reduce((sum, t) => sum + t, 0)
-      const shouldBuy = res.winnerIdx >= 0 && (res.reason === 'force' || totalVotes > 0)
-      if (!shouldBuy) {
+      // For 'timer', a refresh may have spent money since ballots were cast, so take the
+      // most-voted offer that's still affordable rather than closing on an unaffordable leader.
+      const canAfford = (idx: number) => !!offers[idx] && run.currentRunMoney >= offers[idx].price
+      const winnerIdx = res.reason === 'force' ? res.winnerIdx : bestAllowedWinner(res.finalState.tallies, canAfford)
+      if (winnerIdx < 0) {
         onClose()
         return
       }
-      const winner = offers[res.winnerIdx]
+      const winner = offers[winnerIdx]
       if (!winner || run.currentRunMoney < winner.price) {
         onClose()
         return
@@ -58,7 +60,7 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
       // Tier-aware purchase sound: serve-success for legendary so chat hears the "win"
       const sfx = winner.rarity === 'legendary' ? 'serve-success' : 'take-item'
       getAudioManager().playSfx(sfx)
-      onPurchase(res.winnerIdx)
+      onPurchase(winnerIdx)
       // Vote round auto-resets on the offers-changed effect below.
     },
   )

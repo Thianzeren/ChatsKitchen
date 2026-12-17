@@ -61,18 +61,33 @@ export function doneQuorumFor(crewSize: number): number {
   return Math.floor(Math.max(1, crewSize) / 2) + 1
 }
 
+// !done ballots that still count — e.g. a crew member who voted !done and then left no longer does.
+function countDone(doneVoters: string[], isEligible?: (user: string) => boolean): number {
+  return isEligible ? doneVoters.filter(isEligible).length : doneVoters.length
+}
+
 // Timer-end resolution: "done" wins only if it strictly beats every option (ties go to the option).
-export function timerResolution(st: VoteState): { winnerIdx: number; reason: VoteResolution['reason'] } {
+export function timerResolution(st: VoteState, isEligible?: (user: string) => boolean): { winnerIdx: number; reason: VoteResolution['reason'] } {
   const winnerIdx = pluralityWinner(st.tallies)
   const best = st.tallies[winnerIdx] ?? 0
-  if (st.doneVoters.length > best) return { winnerIdx, reason: 'done_command' }
+  if (countDone(st.doneVoters, isEligible) > best) return { winnerIdx, reason: 'done_command' }
   return { winnerIdx, reason: 'timer' }
+}
+
+// The highest-tallied option that's still allowed (e.g. still affordable after a refresh spent
+// money). Ties go leftmost. -1 if no allowed option received a vote.
+export function bestAllowedWinner(tallies: number[], isAllowed: (idx: number) => boolean): number {
+  let best = -1
+  for (let i = 0; i < tallies.length; i++) {
+    if (tallies[i] > 0 && isAllowed(i) && (best === -1 || tallies[i] > tallies[best])) best = i
+  }
+  return best
 }
 
 // A !done ballot replaces the user's option vote. It resolves the vote early only once it reaches
 // the quorum AND strictly out-polls the leading option (so a minority !done can't override more
 // option votes, and ties still go to the option — same rule as timerResolution).
-export function applyDoneBallot(prev: VoteState, user: string, quorum: number): VoteState {
+export function applyDoneBallot(prev: VoteState, user: string, quorum: number, isEligible?: (user: string) => boolean): VoteState {
   if (prev.resolved || prev.doneVoters.includes(user)) return prev
   const tallies = [...prev.tallies]
   const voters = { ...prev.voters }
@@ -82,7 +97,8 @@ export function applyDoneBallot(prev: VoteState, user: string, quorum: number): 
   const doneVoters = [...prev.doneVoters, user]
   const next: VoteState = { ...prev, tallies, voters, doneVoters }
   const leading = tallies[pluralityWinner(tallies)] ?? 0
-  if (doneVoters.length < Math.max(1, quorum) || doneVoters.length <= leading) return next
+  const done = countDone(doneVoters, isEligible)
+  if (done < Math.max(1, quorum) || done <= leading) return next
   return {
     ...next,
     resolved: true,

@@ -484,12 +484,13 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
       const menuKeys = state.enabledRecipes.length > 0 ? state.enabledRecipes : Object.keys(RECIPES)
       // Don't spawn tickets nobody can cook: skip dishes that need a station that's currently offline
-      // (Health Inspector boss, Power Trip event). Fall back to the full menu if that empties it.
+      // (Health Inspector boss, Power Trip event). If nothing is cookable right now (e.g. a Power Trip
+      // on top of an inspection), hold off spawning until a station comes back.
       const offline = state.disabledStations ?? []
-      const cookable = offline.length > 0
+      const dishKeys = offline.length > 0
         ? menuKeys.filter(k => Boolean(RECIPES[k]) && !RECIPES[k].steps.some(step => offline.includes(step.station)))
         : menuKeys
-      const dishKeys = cookable.length > 0 ? cookable : menuKeys
+      if (dishKeys.length === 0) return state
       const dish = dishKeys[Math.floor(Math.random() * dishKeys.length)]
       const recipe = RECIPES[dish]
 
