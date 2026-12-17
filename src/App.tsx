@@ -15,7 +15,7 @@ import { useRoomHost } from './hooks/useRoomHost'
 import { gameStateToSnapshot, pvpLobbySnapshot, pvpLobbyPerPlayer, adventureVoteSnapshot } from './state/snapshot'
 import type { VoteSnapshot } from './shared/protocol'
 import { classifyRoomCommand } from './state/roomCommandRouting'
-import { countActivePlayers } from './state/participants'
+import { countActivePlayers, countRoster, LOCAL_USER } from './state/participants'
 import { storage } from './state/storage'
 import { unassignedPool, mergeAdventureRoster } from './state/roomRoster'
 import { useGameAudio } from './audio/useGameAudio'
@@ -373,12 +373,12 @@ export default function App() {
   // to the game reducer. `forceDuringTutorial` is the one intentional asymmetry
   // (CLAUDE.md pitfall #13): the local host may practise commands mid-tutorial,
   // while Twitch/phone input stays gated.
-  // Adventure crew = the joined lobby roster (which never includes the local host). Only the crew's
+  // Adventure crew = the joined lobby roster, minus the local host (who may `!join` but isn't a participant). Only the crew's
   // !skip / !done ballots count toward closing a draft or the Pantry early; spectators can still vote
   // options. The host isn't matched by name (a phone could be nicknamed "You") — they use the
   // on-screen Skip / Done buttons instead.
   const isAdventureCrewMember = useCallback((user: string) =>
-    (adventureLobbyRef.current ?? []).includes(user), [adventureLobbyRef])
+    user !== LOCAL_USER && (adventureLobbyRef.current ?? []).includes(user), [adventureLobbyRef])
 
   const routeChatCommand = useCallback((user: string, text: string, isMod: boolean, forceDuringTutorial: boolean) => {
     dispatch({ type: 'ADD_CHAT', username: user, text, msgType: 'normal' })
@@ -660,6 +660,7 @@ export default function App() {
         shiftNumber={adventureRun.shiftResults.length === 0 ? 1 : adventureRun.currentShift + 1}
         rosterSize={adventureLobby?.length ?? adventureRun.participantCount}
         isCrewMember={isAdventureCrewMember}
+        voterCrewSize={adventureLobby ? countRoster(adventureLobby) : adventureRun.participantCount}
         allowSkip={adventureRun.shiftResults.length > 0}
         onConfirm={confirmRecipePick}
         onSkip={skipRecipePick}
@@ -770,8 +771,8 @@ export default function App() {
         voteRef={adventureVoteRef}
         snapshotRef={adventureVoteSnapshotRef}
         rerollPrice={getRerollPrice()}
-        rosterSize={adventureLobby?.length ?? adventureRun!.participantCount}
         isCrewMember={isAdventureCrewMember}
+        voterCrewSize={adventureLobby ? countRoster(adventureLobby) : adventureRun!.participantCount}
       />
     )
   } else if (screen === 'adventurerunend') {

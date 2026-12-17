@@ -19,11 +19,11 @@ interface Props {
   voteRef: { current: ((user: string, text: string) => boolean) | null }
   snapshotRef?: { current: VoteSnapshot | null }
   rerollPrice: number
-  rosterSize: number                          // live crew size (drives the !done quorum)
+  voterCrewSize: number                        // crew eligible to !done/!skip (excludes the host)
   isCrewMember?: (user: string) => boolean    // only the crew's !done ballots count
 }
 
-export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose, voteRef, snapshotRef, rerollPrice, rosterSize, isCrewMember }: Props) {
+export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose, voteRef, snapshotRef, rerollPrice, isCrewMember, voterCrewSize }: Props) {
   const offers = useMemo(() => run.pendingShopOffers ?? [], [run.pendingShopOffers])
   const menuTagCounts = useMemo(() => getMenuTagCounts(run.currentRecipes), [run.currentRecipes])
 
@@ -33,7 +33,7 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
       durationMs: VOTE_DURATION_MS,
       allowDoneCommand: true,
       // A majority of the current crew must type !done to close the shop early; one viewer can't end it.
-      doneQuorum: doneQuorumFor(rosterSize),
+      doneQuorum: doneQuorumFor(voterCrewSize),
       canVoteDone: isCrewMember,
       isOptionAllowed: (idx) => !!offers[idx] && run.currentRunMoney >= offers[idx].price,
     },
@@ -64,6 +64,8 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
       // Vote round auto-resets on the offers-changed effect below.
     },
   )
+  // Only ballots that still count (departed crew excluded), matching the vote's own tally.
+  const countedDone = voteState.doneVoters.filter(u => isCrewMember?.(u) ?? true).length
 
   // Register our vote handler with App.tsx for the duration this screen is mounted.
   useEffect(() => {
@@ -197,7 +199,7 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
           Refresh (${rerollPrice})
         </button>
         <button className={styles.doneBtn} onClick={handleDone} disabled={voteState.resolved}>
-          Done {voteState.doneVoters.length > 0 ? `(${voteState.doneVoters.length}/${doneQuorumFor(rosterSize)})` : ''}
+          Done {countedDone > 0 ? `(${countedDone}/${doneQuorumFor(voterCrewSize)})` : ''}
         </button>
       </div>
 

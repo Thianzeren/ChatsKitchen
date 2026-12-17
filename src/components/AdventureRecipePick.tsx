@@ -17,6 +17,7 @@ interface Props {
   currentRecipes: string[]         // the menu drafted so far (empty on the opening pick)
   shiftNumber: number
   rosterSize: number
+  voterCrewSize: number                        // crew eligible to !done/!skip (excludes the host)
   isCrewMember?: (user: string) => boolean  // only the crew's !skip ballots count
   allowSkip: boolean               // false for the opening draft (must pick a first dish)
   onConfirm: (offerIdx: number) => void
@@ -25,7 +26,7 @@ interface Props {
   snapshotRef?: { current: VoteSnapshot | null }
 }
 
-export default function AdventureRecipePick({ offers, currentRecipes, shiftNumber, rosterSize, isCrewMember, allowSkip, onConfirm, onSkip, voteRef, snapshotRef }: Props) {
+export default function AdventureRecipePick({ offers, currentRecipes, shiftNumber, rosterSize, isCrewMember, voterCrewSize, allowSkip, onConfirm, onSkip, voteRef, snapshotRef }: Props) {
   const [carouselStart, setCarouselStart] = useState(0)
   // Archetype make-up of the menu drafted so far — helps chat decide what to add.
   // Empty on the opening pick (no menu yet), so the banner is hidden then.
@@ -37,7 +38,7 @@ export default function AdventureRecipePick({ offers, currentRecipes, shiftNumbe
       durationMs: VOTE_DURATION_MS,
       allowDoneCommand: allowSkip,
       // A majority of the crew must !skip to skip early; otherwise !skip competes with the dishes at the timer.
-      doneQuorum: doneQuorumFor(rosterSize),
+      doneQuorum: doneQuorumFor(voterCrewSize),
       canVoteDone: isCrewMember,
     },
     (res) => {
@@ -47,6 +48,8 @@ export default function AdventureRecipePick({ offers, currentRecipes, shiftNumbe
       onConfirm(winnerIdx)
     },
   )
+  // Only ballots that still count (departed crew excluded), matching the vote's own tally.
+  const countedDone = voteState.doneVoters.filter(u => isCrewMember?.(u) ?? true).length
 
   useEffect(() => {
     voteRef.current = registerVote
@@ -213,7 +216,7 @@ export default function AdventureRecipePick({ offers, currentRecipes, shiftNumbe
         </button>
         {allowSkip && (
           <button className={styles.backBtn} onClick={() => { if (!voteState.resolved) onSkip() }} disabled={voteState.resolved}>
-            Skip (add none){voteState.doneVoters.length > 0 ? ` (${voteState.doneVoters.length}/${doneQuorumFor(rosterSize)})` : ''}
+            Skip (add none){countedDone > 0 ? ` (${countedDone}/${doneQuorumFor(voterCrewSize)})` : ''}
           </button>
         )}
       </div>
