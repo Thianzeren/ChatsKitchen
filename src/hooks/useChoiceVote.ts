@@ -1,52 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export interface VoteConfig {
-  numOptions: number
-  durationMs: number | null      // null = no auto-resolve on timer
-  allowDoneCommand?: boolean      // accept !done / !skip to commit early with current plurality
-}
+import {
+  VoteConfig, VoteState, VoteResolution,
+  parseVoteCommand, pluralityWinner, timerResolution, applyDoneBallot, applyOptionBallot,
+} from '../state/choiceVote'
 
-export interface VoteState {
-  tallies: number[]                       // length = numOptions; one count per option
-  voters: Record<string, number>          // user → option index they voted for
-  doneVoters: string[]                    // users who typed !done
-  timeLeftMs: number | null
-  resolved: boolean
-  paused: boolean                         // when true, the countdown halts but votes are still accepted
-  // When set, a useEffect fires onResolve once and clears this. Keeps the resolve
-  // side-effect out of the setState updater so we never trigger parent setState
-  // during a child render.
-  pendingResolution: { winnerIdx: number; reason: VoteResolution['reason'] } | null
-}
-
-export interface VoteResolution {
-  winnerIdx: number               // -1 if no votes
-  reason: 'timer' | 'force' | 'done_command'
-  finalState: VoteState
-}
-
-const DONE_PATTERNS = ['done', 'skip', 'pass']
-
-function parseVoteCommand(text: string, numOptions: number, allowDone: boolean): { idx: number } | { done: true } | null {
-  const trimmed = text.trim().toLowerCase()
-  if (!trimmed.startsWith('!')) return null
-  const body = trimmed.slice(1).trim()
-  if (allowDone && DONE_PATTERNS.includes(body)) return { done: true }
-  const num = Number(body)
-  if (!Number.isInteger(num)) return null
-  const idx = num - 1
-  if (idx < 0 || idx >= numOptions) return null
-  return { idx }
-}
-
-function pluralityWinner(tallies: number[]): number {
-  // Leftmost wins on ties (deterministic)
-  let best = 0
-  for (let i = 1; i < tallies.length; i++) {
-    if (tallies[i] > tallies[best]) best = i
-  }
-  return best
-}
+export type { VoteConfig, VoteState, VoteResolution }
 
 export function useChoiceVote(
   cfg: VoteConfig,
@@ -102,38 +61,32 @@ export function useChoiceVote(
     markResolved(winner, 'force')
   }, [markResolved])
 
-  const registerVote = useCallback((user: string, text: string): boolean => {
+  const registerVote = useCallback((user: string, text: string, isLocalHost = false): boolean => {
     if (stateRef.current.resolved) return false
     const parsed = parseVoteCommand(text, cfgRef.current.numOptions, cfgRef.current.allowDoneCommand ?? false)
     if (!parsed) return false
 
     if ('done' in parsed) {
-      setState(prev => {
-        if (prev.resolved) return prev
-        if (prev.doneVoters.includes(user)) return prev
-        const next: VoteState = {
-          ...prev,
-          doneVoters: [...prev.doneVoters, user],
-          resolved: true,
-          timeLeftMs: 0,
-          pendingResolution: { winnerIdx: pluralityWinner(prev.tallies), reason: 'done_command' },
-        }
-        return next
-      })
+      // The local host's !done / !skip (identified by input source, not name) is an override,
+      // same as clicking the on-screen Skip / Done button.
+      if (isLocalHost) {
+        markResolved(pluralityWinner(stateRef.current.tallies), 'done_command')
+        return true
+      }
+      // Consume but ignore !done from non-crew (e.g. a spectator in Twitch chat).
+      if (cfgRef.current.canVoteDone && !cfgRef.current.canVoteDone(user)) return true
+      const quorum = cfgRef.current.doneQuorum ?? 1
+      setState(prev => applyDoneBallot(prev, user, quorum, cfgRef.current.canVoteDone))
       return true
     }
 
-    setState(prev => {
-      if (prev.resolved) return prev
-      const prevChoice = prev.voters[user]
-      if (prevChoice === parsed.idx) return prev
-      const tallies = [...prev.tallies]
-      if (prevChoice !== undefined && prevChoice >= 0 && prevChoice < tallies.length) tallies[prevChoice]--
-      tallies[parsed.idx]++
-      return { ...prev, tallies, voters: { ...prev.voters, [user]: parsed.idx } }
-    })
+    // Consume (so it isn't parsed as a game command) but ignore ballots for unavailable options.
+    if (cfgRef.current.isOptionAllowed && !cfgRef.current.isOptionAllowed(parsed.idx)) return true
+
+    const optQuorum = cfgRef.current.allowDoneCommand ? (cfgRef.current.doneQuorum ?? 1) : undefined
+    setState(prev => applyOptionBallot(prev, user, parsed.idx, optQuorum, cfgRef.current.canVoteDone))
     return true
-  }, [])
+  }, [markResolved])
 
   const reset = useCallback(() => {
     setState(makeInitial())
@@ -150,7 +103,8 @@ export function useChoiceVote(
     if (state.resolved) return
     if (state.paused) return
     if (timerExpired) {
-      markResolved(pluralityWinner(stateRef.current.tallies), 'timer')
+      const { winnerIdx, reason } = timerResolution(stateRef.current, cfgRef.current.canVoteDone)
+      markResolved(winnerIdx, reason)
       return
     }
     const interval = setInterval(() => {

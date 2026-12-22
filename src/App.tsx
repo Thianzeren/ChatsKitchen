@@ -15,7 +15,7 @@ import { useRoomHost } from './hooks/useRoomHost'
 import { gameStateToSnapshot, pvpLobbySnapshot, pvpLobbyPerPlayer, adventureVoteSnapshot } from './state/snapshot'
 import type { VoteSnapshot } from './shared/protocol'
 import { classifyRoomCommand } from './state/roomCommandRouting'
-import { countActivePlayers } from './state/participants'
+import { countActivePlayers, countRoster, LOCAL_USER } from './state/participants'
 import { storage } from './state/storage'
 import { unassignedPool, mergeAdventureRoster } from './state/roomRoster'
 import { useGameAudio } from './audio/useGameAudio'
@@ -143,7 +143,7 @@ export default function App() {
 
   // Vote-screen chat interception: the active vote-driven screen (e.g. PantryShop)
   // registers its registerVote handler here so chat messages routing can find it.
-  const adventureVoteRef = useRef<((user: string, text: string) => boolean) | null>(null)
+  const adventureVoteRef = useRef<((user: string, text: string, isLocalHost?: boolean) => boolean) | null>(null)
   // The active vote-driven screen also publishes its live VoteSnapshot here so the
   // room snapshot loop can push voting UI to phones (otherwise they sit on the
   // "waiting for host" lobby and can't vote). Cleared when the screen unmounts.
@@ -373,7 +373,15 @@ export default function App() {
   // to the game reducer. `forceDuringTutorial` is the one intentional asymmetry
   // (CLAUDE.md pitfall #13): the local host may practise commands mid-tutorial,
   // while Twitch/phone input stays gated.
-  const routeChatCommand = useCallback((user: string, text: string, isMod: boolean, forceDuringTutorial: boolean) => {
+  // Adventure crew = the joined lobby roster, minus the local host (who may `!join` but isn't a
+  // participant). Only the crew's !skip / !done ballots count toward closing a draft or the Pantry
+  // early; spectators can still vote options. The host is never matched by name (a phone could be
+  // nicknamed "You"): a !skip / !done typed in the local chatbox is a host override instead, same as
+  // the on-screen Skip / Done buttons (see `isLocalHost` in routeChatCommand).
+  const isAdventureCrewMember = useCallback((user: string) =>
+    user !== LOCAL_USER && (adventureLobbyRef.current ?? []).includes(user), [adventureLobbyRef])
+
+  const routeChatCommand = useCallback((user: string, text: string, isMod: boolean, forceDuringTutorial: boolean, isLocalHost = false) => {
     dispatch({ type: 'ADD_CHAT', username: user, text, msgType: 'normal' })
     const lower = text.trim().toLowerCase()
 
@@ -387,7 +395,7 @@ export default function App() {
         if (handleAdventureLobbyMetaCommand(user, text, isMod) === 'start') handleAdventureLobbyStart()
         return
       case 'adventureVote':
-        if (adventureVoteRef.current?.(user, text)) return
+        if (adventureVoteRef.current?.(user, text, isLocalHost)) return
         break // not a vote command — fall through to the game pipeline
       case 'game':
         break
@@ -441,9 +449,10 @@ export default function App() {
   const hubPvp       = useCallback(() => startPvp(), [startPvp])
 
   // Local chatbox: the host acts as the broadcaster (always mod) and may practise
-  // commands during the tutorial (forceDuringTutorial = true).
+  // commands during the tutorial (forceDuringTutorial = true). isLocalHost marks the input source
+  // (not the name) so a host !skip / !done acts like the on-screen button.
   const handleChatSend = useCallback(
-    (text: string) => routeChatCommand('You', text, true, true),
+    (text: string) => routeChatCommand('You', text, true, true, true),
     [routeChatCommand],
   )
 
@@ -576,8 +585,8 @@ export default function App() {
         twitchChannel={twitchChannel}
         twitchStatus={twitchChat.status}
         twitchError={twitchChat.error}
-        onTwitchConnect={(ch) => setTwitchChannel(ch)}
-        onTwitchDisconnect={() => setTwitchChannel(null)}
+        onTwitchConnect={handleTwitchChannelChange}
+        onTwitchDisconnect={() => handleTwitchChannelChange(null)}
         roomCode={room.code}
         roomPlayers={roomPlayers}
       />
@@ -652,6 +661,8 @@ export default function App() {
         currentRecipes={adventureRun.currentRecipes}
         shiftNumber={adventureRun.shiftResults.length === 0 ? 1 : adventureRun.currentShift + 1}
         rosterSize={adventureLobby?.length ?? adventureRun.participantCount}
+        isCrewMember={isAdventureCrewMember}
+        voterCrewSize={adventureLobby ? countRoster(adventureLobby) : adventureRun.participantCount}
         allowSkip={adventureRun.shiftResults.length > 0}
         onConfirm={confirmRecipePick}
         onSkip={skipRecipePick}
@@ -762,6 +773,8 @@ export default function App() {
         voteRef={adventureVoteRef}
         snapshotRef={adventureVoteSnapshotRef}
         rerollPrice={getRerollPrice()}
+        isCrewMember={isAdventureCrewMember}
+        voterCrewSize={adventureLobby ? countRoster(adventureLobby) : adventureRun!.participantCount}
       />
     )
   } else if (screen === 'adventurerunend') {

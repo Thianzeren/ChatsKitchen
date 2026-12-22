@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, Fragment } from 'react'
 import { useChoiceVote } from '../hooks/useChoiceVote'
+import { doneQuorumFor } from '../state/choiceVote'
 import { RECIPES } from '../data/recipes'
 import { getRecipeProfile, orderedTags, getMenuTagCounts, TAG_ORDER } from '../data/recipeProfile'
 import ArchetypeChip from './ArchetypeChip'
@@ -16,21 +17,30 @@ interface Props {
   currentRecipes: string[]         // the menu drafted so far (empty on the opening pick)
   shiftNumber: number
   rosterSize: number
+  voterCrewSize: number                        // crew eligible to !done/!skip (excludes the host)
+  isCrewMember?: (user: string) => boolean  // only the crew's !skip ballots count
   allowSkip: boolean               // false for the opening draft (must pick a first dish)
   onConfirm: (offerIdx: number) => void
   onSkip: () => void
-  voteRef: { current: ((user: string, text: string) => boolean) | null }
+  voteRef: { current: ((user: string, text: string, isLocalHost?: boolean) => boolean) | null }
   snapshotRef?: { current: VoteSnapshot | null }
 }
 
-export default function AdventureRecipePick({ offers, currentRecipes, shiftNumber, rosterSize, allowSkip, onConfirm, onSkip, voteRef, snapshotRef }: Props) {
+export default function AdventureRecipePick({ offers, currentRecipes, shiftNumber, rosterSize, isCrewMember, voterCrewSize, allowSkip, onConfirm, onSkip, voteRef, snapshotRef }: Props) {
   const [carouselStart, setCarouselStart] = useState(0)
   // Archetype make-up of the menu drafted so far — helps chat decide what to add.
   // Empty on the opening pick (no menu yet), so the banner is hidden then.
   const menuTagCounts = useMemo(() => getMenuTagCounts(currentRecipes), [currentRecipes])
 
   const { state: voteState, registerVote, forceResolve, togglePause } = useChoiceVote(
-    { numOptions: offers.length, durationMs: VOTE_DURATION_MS, allowDoneCommand: allowSkip },
+    {
+      numOptions: offers.length,
+      durationMs: VOTE_DURATION_MS,
+      allowDoneCommand: allowSkip,
+      // A majority of the crew must !skip to skip early; otherwise !skip competes with the dishes at the timer.
+      doneQuorum: doneQuorumFor(voterCrewSize),
+      canVoteDone: isCrewMember,
+    },
     (res) => {
       getAudioManager().playSfx('serve-success')
       if (res.reason === 'done_command') { onSkip(); return }
@@ -38,6 +48,8 @@ export default function AdventureRecipePick({ offers, currentRecipes, shiftNumbe
       onConfirm(winnerIdx)
     },
   )
+  // Only ballots that still count (departed crew excluded), matching the vote's own tally.
+  const countedDone = voteState.doneVoters.filter(u => isCrewMember?.(u) ?? true).length
 
   useEffect(() => {
     voteRef.current = registerVote
@@ -204,7 +216,7 @@ export default function AdventureRecipePick({ offers, currentRecipes, shiftNumbe
         </button>
         {allowSkip && (
           <button className={styles.backBtn} onClick={() => { if (!voteState.resolved) onSkip() }} disabled={voteState.resolved}>
-            Skip (add none)
+            Skip (add none){countedDone > 0 ? ` (${countedDone}/${doneQuorumFor(voterCrewSize)})` : ''}
           </button>
         )}
       </div>

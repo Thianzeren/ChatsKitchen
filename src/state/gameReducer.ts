@@ -305,9 +305,6 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         if (cooker) cookerBonuses[cooker] = (cookerBonuses[cooker] ?? 0) + 2
       }
 
-      const newOrders = state.orders.map((o, i) =>
-        i === orderIdx ? { ...o, served: true, outcome: 'served' as const, completedAt: Date.now(), servedBy: user } : o
-      )
       const timeBonus = Math.max(0, Math.round(recipe.reward * SERVE_TIME_BONUS_FRACTION * (order.patienceLeft / order.patienceMax)))
       const baseReward = recipe.reward + timeBonus
       const bossMoneyMul = state.bossMoneyMultiplier ?? 1
@@ -328,6 +325,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
       const tip = (state.flatTipPerOrder ?? 0) + trig.flatBonus
       const reward = Math.round(baseReward * multiplier) + tip
+      const newOrders = state.orders.map((o, i) =>
+        i === orderIdx
+          ? { ...o, served: true, outcome: 'served' as const, completedAt: Date.now(), servedBy: user, earnedReward: reward }
+          : o
+      )
 
       let withStats = addStat(state, user, 'served', 1)
       withStats = addStat(withStats, user, 'moneyEarned', reward)
@@ -365,8 +367,16 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
       // Cooldown check
       const cookCooldownMs = 1500 * (state.cooldownMultiplier ?? 1)
-      if (state.userCooldowns[user] && now - state.userCooldowns[user] < cookCooldownMs) return state
-      const withCooldown = { ...state, userCooldowns: { ...state.userCooldowns, [user]: now } }
+      if (state.userCooldowns[user] !== undefined && now - state.userCooldowns[user] < cookCooldownMs) return state
+      // A failed command (typo, missing prerequisite, busy…) only earns a short 500ms throttle — enough
+      // to stop error-spam flooding the chat log, without silently swallowing the player's next valid
+      // command for the full cooldown. The full cooldown is stamped on success (stampCooldown below).
+      const FAILED_COMMAND_THROTTLE_MS = 500
+      const withCooldown: GameState = {
+        ...state,
+        userCooldowns: { ...state.userCooldowns, [user]: now - cookCooldownMs + FAILED_COMMAND_THROTTLE_MS },
+      }
+      const stampCooldown = (s: GameState): GameState => ({ ...s, userCooldowns: { ...s.userCooldowns, [user]: now } })
 
       // Per-user busy check (belt-and-suspenders: also scan station slots in case activeUsers is stale)
       if (isUserBusy(withCooldown, user)) {
@@ -389,13 +399,17 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         return addMsg(withCooldown, 'KITCHEN', `The ${STATION_DEFS[stationId].name} is offline! Help restore power!`, 'error')
       }
 
-let matchedStep = null
-      for (const recipe of Object.values(RECIPES)) {
-        for (const step of recipe.steps) {
-          if (step.action === cookAction && step.target === target) { matchedStep = step; break }
+      // Prefer the step from a dish on the current menu, so shared (action, target) pairs use the
+      // enabled recipe's authored duration rather than whichever recipe happens to come first.
+      const menuRecipes = state.enabledRecipes.map(k => RECIPES[k]).filter(Boolean)
+      const findStep = (recipes: typeof menuRecipes) => {
+        for (const recipe of recipes) {
+          const step = recipe.steps.find(st => st.action === cookAction && st.target === target)
+          if (step) return step
         }
-        if (matchedStep) break
+        return null
       }
+      const matchedStep = findStep(menuRecipes) ?? findStep(Object.values(RECIPES))
       if (!matchedStep) return addMsg(withCooldown, 'KITCHEN', `Can't ${cookAction} ${(target || '').replace(/_/g, ' ')} there!`, 'error')
 
       // ── Chopping-station garnish modifier ──
@@ -415,7 +429,10 @@ let matchedStep = null
         }
         const newItems = [...teamItems]
         newItems.splice(idx, 1)
+        const newSources = [...teamPrepSources(afterRequire, user)]
+        newSources.splice(idx, 1)
         afterRequire = setTeamPrepItems(afterRequire, user, newItems)
+        afterRequire = setTeamPrepSources(afterRequire, user, newSources)
       }
 
       const speed = state.cookingSpeed
@@ -430,6 +447,8 @@ let matchedStep = null
         heatPerCook: (10 + Math.floor(Math.random() * 11)) * (state.heatPerCookMultiplier ?? 1),  // 10–20 × multiplier
         state: 'cooking',
       }
+
+      afterRequire = stampCooldown(afterRequire)
 
       if (effectiveDuration === 0) {
         const withStat = addStat(afterRequire, user, 'cooked', 1)
@@ -463,7 +482,15 @@ let matchedStep = null
       const activeOrders = state.orders.filter(o => !o.served).length
       if (activeOrders >= maxOrders) return state
 
-      const dishKeys = state.enabledRecipes.length > 0 ? state.enabledRecipes : Object.keys(RECIPES)
+      const menuKeys = state.enabledRecipes.length > 0 ? state.enabledRecipes : Object.keys(RECIPES)
+      // Don't spawn tickets nobody can cook: skip dishes that need a station that's currently offline
+      // (Health Inspector boss, Power Trip event). If nothing is cookable right now (e.g. a Power Trip
+      // on top of an inspection), hold off spawning until a station comes back.
+      const offline = state.disabledStations ?? []
+      const dishKeys = offline.length > 0
+        ? menuKeys.filter(k => Boolean(RECIPES[k]) && !RECIPES[k].steps.some(step => offline.includes(step.station)))
+        : menuKeys
+      if (dishKeys.length === 0) return state
       const dish = dishKeys[Math.floor(Math.random() * dishKeys.length)]
       const recipe = RECIPES[dish]
 
@@ -723,21 +750,47 @@ let matchedStep = null
     case 'OVERHEAT_STATION': {
       const station = state.stations[action.stationId]
       if (!station) return state
-      return { ...state, stations: { ...state.stations, [action.stationId]: { ...station, slots: [], heat: 100, overheated: true, extinguishVotes: [] } } }
+      // Free any players who were cooking here, or they'd stay "already busy!" for the rest of the round.
+      const activeUsers = { ...state.activeUsers }
+      for (const slot of station.slots) {
+        if (activeUsers[slot.user] === action.stationId) delete activeUsers[slot.user]
+      }
+      return {
+        ...state,
+        activeUsers,
+        stations: { ...state.stations, [action.stationId]: { ...station, slots: [], heat: 100, overheated: true, extinguishVotes: [] } },
+      }
     }
 
     case 'REMOVE_PREPARED_ITEMS': {
-      const count = Math.min(action.count, state.preparedItems.length)
-      if (count === 0) return state
-      const items = [...state.preparedItems]
-      const sources = [...state.preparedItemSources]
-      for (let i = 0; i < count; i++) {
-        const idx = Math.floor(Math.random() * items.length)
-        items.splice(idx, 1)
-        sources.splice(idx, 1)
+      // Steal `count` random items from a pool, keeping its sources aligned (pitfall #14).
+      const steal = (pool: string[], src: string[]) => {
+        const items = [...pool]
+        const sources = [...src]
+        const n = Math.min(action.count, items.length)
+        for (let i = 0; i < n; i++) {
+          const idx = Math.floor(Math.random() * items.length)
+          items.splice(idx, 1)
+          sources.splice(idx, 1)
+        }
+        return { items, sources, n }
       }
-      const msg = action.message ?? `🐀 Rats stole ${count} prepared ingredient(s)!`
-      return addMsg({ ...state, preparedItems: items, preparedItemSources: sources }, 'KITCHEN', msg, 'error')
+      if (state.redPreparedItems && state.bluePreparedItems) {
+        // PvP: serving reads the team pools, so the event hits each team's pool.
+        const red = steal(state.redPreparedItems, state.redPreparedItemSources ?? [])
+        const blue = steal(state.bluePreparedItems, state.bluePreparedItemSources ?? [])
+        if (red.n + blue.n === 0) return state
+        const msg = action.message ?? `🐀 Rats stole ${red.n + blue.n} prepared ingredient(s)!`
+        return addMsg({
+          ...state,
+          redPreparedItems: red.items, redPreparedItemSources: red.sources,
+          bluePreparedItems: blue.items, bluePreparedItemSources: blue.sources,
+        }, 'KITCHEN', msg, 'error')
+      }
+      const shared = steal(state.preparedItems, state.preparedItemSources)
+      if (shared.n === 0) return state
+      const msg = action.message ?? `🐀 Rats stole ${shared.n} prepared ingredient(s)!`
+      return addMsg({ ...state, preparedItems: shared.items, preparedItemSources: shared.sources }, 'KITCHEN', msg, 'error')
     }
 
     case 'SET_COOKING_SPEED_MODIFIER':
@@ -760,11 +813,25 @@ let matchedStep = null
 
     case 'ADD_PREPARED_ITEMS': {
       const msg = action.message ?? `🧩 Mystery solved! ${action.items.length} ingredients added to the tray!`
+      const blanks = action.items.map(() => '')
+      if (state.redPreparedItems && state.bluePreparedItems) {
+        // PvP: serving reads the team pools, so both teams get the (shared) event reward.
+        return addMsg(
+          {
+            ...state,
+            redPreparedItems: [...state.redPreparedItems, ...action.items],
+            redPreparedItemSources: [...(state.redPreparedItemSources ?? []), ...blanks],
+            bluePreparedItems: [...state.bluePreparedItems, ...action.items],
+            bluePreparedItemSources: [...(state.bluePreparedItemSources ?? []), ...blanks],
+          },
+          'KITCHEN', msg, 'success'
+        )
+      }
       return addMsg(
         {
           ...state,
           preparedItems: [...state.preparedItems, ...action.items],
-          preparedItemSources: [...state.preparedItemSources, ...action.items.map(() => '')],
+          preparedItemSources: [...state.preparedItemSources, ...blanks],
         },
         'KITCHEN', msg, 'success'
       )

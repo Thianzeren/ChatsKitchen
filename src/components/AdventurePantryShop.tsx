@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { AdventureRun, ShopOffer } from '../state/types'
 import { useChoiceVote } from '../hooks/useChoiceVote'
+import { doneQuorumFor, bestAllowedWinner } from '../state/choiceVote'
 import { GARNISHES } from '../data/adventureGarnishes'
 import { getMenuTagCounts, TAG_ORDER } from '../data/recipeProfile'
 import ArchetypeChip from './ArchetypeChip'
@@ -15,17 +16,27 @@ interface Props {
   onPurchase: (offerIdx: number) => void
   onReroll: () => boolean
   onClose: () => void
-  voteRef: { current: ((user: string, text: string) => boolean) | null }
+  voteRef: { current: ((user: string, text: string, isLocalHost?: boolean) => boolean) | null }
   snapshotRef?: { current: VoteSnapshot | null }
   rerollPrice: number
+  voterCrewSize: number                        // crew eligible to !done/!skip (excludes the host)
+  isCrewMember?: (user: string) => boolean    // only the crew's !done ballots count
 }
 
-export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose, voteRef, snapshotRef, rerollPrice }: Props) {
+export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose, voteRef, snapshotRef, rerollPrice, isCrewMember, voterCrewSize }: Props) {
   const offers = useMemo(() => run.pendingShopOffers ?? [], [run.pendingShopOffers])
   const menuTagCounts = useMemo(() => getMenuTagCounts(run.currentRecipes), [run.currentRecipes])
 
   const { state: voteState, registerVote, reset: resetVote, forceResolve, togglePause } = useChoiceVote(
-    { numOptions: Math.max(1, offers.length), durationMs: VOTE_DURATION_MS, allowDoneCommand: true },
+    {
+      numOptions: Math.max(1, offers.length),
+      durationMs: VOTE_DURATION_MS,
+      allowDoneCommand: true,
+      // A majority of the current crew must type !done to close the shop early; one viewer can't end it.
+      doneQuorum: doneQuorumFor(voterCrewSize),
+      canVoteDone: isCrewMember,
+      isOptionAllowed: (idx) => !!offers[idx] && run.currentRunMoney >= offers[idx].price,
+    },
     (res) => {
       if (res.reason === 'done_command') {
         onClose()
@@ -33,13 +44,15 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
       }
       // For 'force' (single-player click), always buy the explicitly chosen offer.
       // For 'timer', buy the plurality winner only if at least one chat vote was cast.
-      const totalVotes = res.finalState.tallies.reduce((sum, t) => sum + t, 0)
-      const shouldBuy = res.winnerIdx >= 0 && (res.reason === 'force' || totalVotes > 0)
-      if (!shouldBuy) {
+      // For 'timer', a refresh may have spent money since ballots were cast, so take the
+      // most-voted offer that's still affordable rather than closing on an unaffordable leader.
+      const canAfford = (idx: number) => !!offers[idx] && run.currentRunMoney >= offers[idx].price
+      const winnerIdx = res.reason === 'force' ? res.winnerIdx : bestAllowedWinner(res.finalState.tallies, canAfford)
+      if (winnerIdx < 0) {
         onClose()
         return
       }
-      const winner = offers[res.winnerIdx]
+      const winner = offers[winnerIdx]
       if (!winner || run.currentRunMoney < winner.price) {
         onClose()
         return
@@ -47,10 +60,12 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
       // Tier-aware purchase sound: serve-success for legendary so chat hears the "win"
       const sfx = winner.rarity === 'legendary' ? 'serve-success' : 'take-item'
       getAudioManager().playSfx(sfx)
-      onPurchase(res.winnerIdx)
+      onPurchase(winnerIdx)
       // Vote round auto-resets on the offers-changed effect below.
     },
   )
+  // Only ballots that still count (departed crew excluded), matching the vote's own tally.
+  const countedDone = voteState.doneVoters.filter(u => isCrewMember?.(u) ?? true).length
 
   // Register our vote handler with App.tsx for the duration this screen is mounted.
   useEffect(() => {
@@ -184,7 +199,7 @@ export default function AdventurePantryShop({ run, onPurchase, onReroll, onClose
           Refresh (${rerollPrice})
         </button>
         <button className={styles.doneBtn} onClick={handleDone} disabled={voteState.resolved}>
-          Done {voteState.doneVoters.length > 0 ? `(${voteState.doneVoters.length})` : ''}
+          Done {countedDone > 0 ? `(${countedDone}/${doneQuorumFor(voterCrewSize)})` : ''}
         </button>
       </div>
 

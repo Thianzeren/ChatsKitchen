@@ -32,7 +32,8 @@ export default function OrderTicket({ order, orderNumber, simple = false, isGlit
 
   const isServed = order.outcome === 'served'
   const isLost = order.outcome === 'lost'
-  const actualReward = Math.round(recipe.reward + Math.max(0, Math.round(recipe.reward * SERVE_TIME_BONUS_FRACTION * (order.patienceLeft / order.patienceMax))))
+  // Prefer the amount SERVE actually credited; the formula is only the base + freshness estimate.
+  const actualReward = order.earnedReward ?? Math.round(recipe.reward + Math.max(0, Math.round(recipe.reward * SERVE_TIME_BONUS_FRACTION * (order.patienceLeft / order.patienceMax))))
   const outcomeClass = isServed ? styles.ticketServed : isLost ? styles.ticketLost : ''
 
   if (simple) {

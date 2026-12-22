@@ -110,6 +110,22 @@ export function applyBossDebuff(bossId: string | undefined, disabledStationId?: 
   }
 }
 
+// True if closing `stationId` still leaves at least one dish on the menu that can be cooked.
+export function closureLeavesCookableDish(enabledRecipes: string[], stationId: string): boolean {
+  return enabledRecipes.some(key => RECIPES[key] && !RECIPES[key].steps.some(step => step.station === stationId))
+}
+
+// Re-validate a stored boss (e.g. from a save made before Health Inspector closures were
+// guarded): if its closure would leave nothing cookable, re-roll the shift's boss.
+export function ensurePlayableBoss<B extends { id: string; disabledStationId?: string }>(
+  boss: B | undefined, runSeed: string, shift: number, enabledRecipes: string[],
+): B | { id: string; disabledStationId?: string } | undefined {
+  if (!boss || boss.id !== 'health_inspector') return boss
+  // A closure-less inspector (old saves) is toothless — re-roll it like pickBossForShift would.
+  if (boss.disabledStationId && closureLeavesCookableDish(enabledRecipes, boss.disabledStationId)) return boss
+  return pickBossForShift(runSeed, shift, enabledRecipes)
+}
+
 // Pick a random non-chopping station from the enabled recipes' required stations.
 // Returns null if the enabled recipes don't actually use any cook stations.
 export function pickHealthInspectorStation(enabledRecipes: string[], rng: () => number): string | null {
@@ -119,8 +135,11 @@ export function pickHealthInspectorStation(enabledRecipes: string[], rng: () => 
     if (!r) continue
     for (const step of r.steps) stationIds.add(step.station)
   }
-  // Exclude chopping-board family (heat-exempt) so the boss always disables a real cook station.
-  const candidates = [...stationIds].filter(id => !HEAT_EXEMPT_STATIONS.has(id) && STATION_DEFS[id])
+  // Exclude chopping-board family (heat-exempt) so the boss always disables a real cook station,
+  // and only close a station that leaves at least one dish on the menu still cookable — otherwise
+  // every order in the shift would be unservable and the run would be lost by construction.
+  const candidates = [...stationIds].filter(id =>
+    !HEAT_EXEMPT_STATIONS.has(id) && STATION_DEFS[id] && closureLeavesCookableDish(enabledRecipes, id))
   if (candidates.length === 0) return null
   return candidates[Math.floor(rng() * candidates.length)]
 }
@@ -136,8 +155,11 @@ export function pickBossForShift(runSeed: string, shift: number, enabledRecipes:
   const rng = mulberry32(hashStringToSeed(`${runSeed}::boss::${shift}`))
   const pool = getBossPool()
   const id = pool[Math.floor(rng() * pool.length)]
-  const disabledStationId = id === 'health_inspector'
-    ? (pickHealthInspectorStation(enabledRecipes, rng) ?? undefined)
-    : undefined
-  return { id, disabledStationId }
+  if (id !== 'health_inspector') return { id }
+  const disabledStationId = pickHealthInspectorStation(enabledRecipes, rng)
+  if (disabledStationId) return { id, disabledStationId }
+  // No station can close without leaving the menu uncookable (e.g. a one-dish menu):
+  // re-roll among the other bosses rather than run a toothless (or unwinnable) inspection.
+  const fallbackPool = pool.filter(b => b !== 'health_inspector')
+  return { id: fallbackPool[Math.floor(rng() * fallbackPool.length)] }
 }
